@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap">
-  <link rel="stylesheet" href="style.css?v=a44e14a02509">
+  <link rel="stylesheet" href="style.css?v=bd9ab9281d43">
   <script type="importmap">
     {
       "imports": {
@@ -111,10 +111,14 @@
       <p class="petit">DXF et SVG pour les ingénieurs : un calque par calque imprimé, les liaisons,
         le chemin complet, les pauses et les repères du plateau. Hauteurs réelles, en mm.<br>
         Programme du robot : à valider dans URSim avant tout passage sur le robot. Il s'arrête au
-        départ (démarrer la pompe), à chaque pause et à la fin (couper la pompe), buse à côté du dessin.<br>
+        départ (démarrer la pompe), après la ligne de réglage du débit (1 m en zigzag, imprimée juste
+        après le départ, à côté du dessin), à chaque pause et à la fin (couper la pompe), buse à côté
+        du dessin. Pendant chaque pause, la buse monte une tour en spirale avec le béton qui coule
+        (20 cm au plus), à côté du dessin.<br>
         Maquette G-code (WASP 2040, plateau rond de 200 mm) : toute la trame réduite à l'échelle du
         cordon d'essai. Extrusion par le boîtier : le G-code ne commande que les déplacements et attend
-        un clic sur l'écran aux mêmes arrêts que le robot. À essayer d'abord à vide.</p>
+        un clic sur l'écran aux mêmes arrêts que le robot (sans tour pendant les pauses). À essayer
+        d'abord à vide.</p>
     </section>
 
     <section>
@@ -130,6 +134,6 @@
     <div id="etat">Démarrage de Python dans le navigateur…</div>
   </main>
 
-  <script type="module" src="app.js?v=a44e14a02509"></script>
+  <script type="module" src="app.js?v=bd9ab9281d43"></script>
 </body>
 </html>

@@ -7,7 +7,10 @@ toute la pause (sauf si quelqu'un coupe la pompe à la main). Donc :
 2. buse levée, elle va jusqu'à un point d'attente à côté du dessin en passant entre les lignes
    déjà imprimées (vu de dessus, comme dans un labyrinthe) et, si possible, en évitant aussi les
    lignes à imprimer ensuite : le béton qui tombe ne doit pas se retrouver sous elles ;
-3. elle attend « Continuer » (le béton fait un tas, loin de la pièce) ;
+3. elle attend « Continuer ». Le béton qui coule fait un tas, loin de la pièce ; pendant une
+   pause, la buse en fait une tour spiralée (un cercle qui monte d'une couche à chaque tour),
+   jusqu'à ce que l'on appuie sur « Continuer » : le point d'attente est le centre de la tour,
+   avec la place pour elle, à l'écart du béton imprimé, des lignes à venir et des autres tours ;
 4. elle revient de la même façon, redescend juste avant le début du calque suivant et y entre
    à hauteur de cordon.
 
@@ -27,13 +30,36 @@ from shapely.ops import nearest_points, unary_union
 MARGE_CADRE = 50.0     # mm : le point d'attente reste à cette distance du bord de la palette et de la portée
 ECART_ATTENTE = 60.0   # mm : le point d'attente est à cette distance du dessin, en plus du rayon
                        # (le béton qui coule pendant la pause y fait un tas)
+TOUR_RAYON = 50.0      # mm : rayon de la tour d'une pause (axe du cordon)
+ECART_TOUR = 15.0      # mm : entre le cordon d'une tour et tout autre béton, 5 + 15 = 20 mm au moins
+                       # (une tour de béton frais peut s'affaisser et s'élargir)
+TOUR_HAUTEUR_MAX = 200.0   # mm : au-delà, la buse arrête la tour et attend au-dessus
+TOUR_SEGMENTS = 24     # points par tour de la spirale (tous les 15°)
 
 
-def obstacles(polylignes, rayon, cadre=None):
+def tour_spiralee(centre, rayon, pas, tours, z0=0.0):
+    """Points d'une tour spiralée : un cercle autour de 'centre', parcouru dans le sens direct à
+    partir de son point le plus à droite, qui monte de 'pas' mm à chaque tour. 'tours' tours."""
+    points = []
+    for k in range(int(tours * TOUR_SEGMENTS) + 1):
+        a = 2 * math.pi * k / TOUR_SEGMENTS
+        points.append((centre[0] + rayon * math.cos(a), centre[1] + rayon * math.sin(a), z0 + pas * k / TOUR_SEGMENTS))
+    return points
+
+
+def tour_complete(centre, rayon, pas):
+    """La tour la plus haute (TOUR_HAUTEUR_MAX), celle d'une pause qui dure : la buse la
+    construit en spirale depuis la palette, en montant de 'pas' mm (hauteur de couche) par tour."""
+    return tour_spiralee(centre, rayon, pas, TOUR_HAUTEUR_MAX / pas)
+
+
+def obstacles(polylignes, rayon, cadre=None, tours=()):
     """Zone interdite à la buse : les cordons déjà imprimés, élargis de 'rayon' (vus de dessus),
-    et tout ce qui est hors du cadre (hors de la palette ou de la portée du robot)."""
+    les tours des pauses (pleines : elles montent haut), et tout ce qui est hors du cadre (hors de
+    la palette ou de la portée du robot). tours : [(centre, rayon de la tour), …]."""
     morceaux = [LineString([p[:2] for p in poly]) for poly in polylignes if len(poly) >= 2]
     zones = [MultiLineString(morceaux).buffer(rayon, quad_segs=4)] if morceaux else []
+    zones += [Point(centre).buffer(r + rayon, quad_segs=8) for centre, r in tours]
     if cadre is not None:
         zones.append(box(*cadre.bounds).buffer(100).difference(cadre))
     if not zones:
@@ -137,14 +163,20 @@ def raccourcir(points, zone, fenetre=80):
     return sortie
 
 
-def point_d_attente(depuis, enveloppe, cadre, zone, rayon):
-    """Point d'attente juste à côté du dessin : hors du dessin (élargi), au plus près de 'depuis',
-    et à MARGE_CADRE du bord du cadre (palette et portée du robot) : au bord de la portée, le bras
-    tournerait brusquement en remontant (à la fin, la buse remonte encore au-dessus de ce point).
+def point_d_attente(depuis, enveloppe, cadre, zone, rayon, tours=(), tour=0.0):
+    """Point d'attente juste à côté du dessin : hors du dessin (élargi) et à l'écart des tours
+    déjà construites, au plus près de 'depuis', et à MARGE_CADRE du bord du cadre (palette et
+    portée du robot) : au bord de la portée, le bras tournerait brusquement en remontant (à la
+    fin, la buse remonte encore au-dessus de ce point). tour : rayon de la tour à construire
+    autour de lui (0 : pas de tour) : elle doit tenir dans le cadre, à ECART_TOUR du béton.
     S'il n'y a pas la place, on se rapproche du bord (5 mm) ; à défaut, n'importe quel point libre
     du cadre. None s'il n'y en a aucun."""
-    hors_dessin = enveloppe.buffer(rayon + ECART_ATTENTE, quad_segs=8)
-    regions = [cadre.buffer(-marge).difference(hors_dessin) for marge in (MARGE_CADRE, 5)]
+    deja = unary_union([enveloppe] + [Point(c).buffer(r, quad_segs=8) for c, r in tours])
+    ecart = max(rayon + ECART_ATTENTE, tour + rayon + ECART_TOUR) if tour else rayon + ECART_ATTENTE
+    hors_dessin = deja.buffer(ecart, quad_segs=8)
+    empreinte = tour + rayon / 2 if tour else 0.0      # la tour et son cordon
+    regions = [cadre.buffer(-max(MARGE_CADRE, empreinte + 20)).difference(hors_dessin),
+               cadre.buffer(-max(5, empreinte + 5)).difference(hors_dessin)]
     regions.append(cadre.buffer(-5).difference(zone) if zone is not None else cadre.buffer(-5))
     for region in regions:
         if not region.is_empty:
@@ -158,7 +190,8 @@ def direction(a, b):
     return ((b[0] - a[0]) / n, (b[1] - a[1]) / n) if n > 0 else (1.0, 0.0)
 
 
-def trajet_de_pause(fin, avant_fin, debut, apres_debut, imprime, futur, enveloppe, cadre, rayon, pas=5.0):
+def trajet_de_pause(fin, avant_fin, debut, apres_debut, imprime, futur, enveloppe, cadre, rayon, pas=5.0,
+                    tours=(), tour=0.0):
     """Trajet d'une pause, vu de dessus : [fin, sortie, …, attente, …, entrée, début].
 
     fin, avant_fin     : dernier et avant-dernier points imprimés (None : départ du dessin)
@@ -166,16 +199,19 @@ def trajet_de_pause(fin, avant_fin, debut, apres_debut, imprime, futur, envelopp
     imprime, futur     : polylignes déjà imprimées, et celles à imprimer ensuite
     enveloppe          : forme du dessin entier (vu de dessus), pour placer le point d'attente
     cadre              : là où la buse peut aller (polygone : palette dans la portée du robot)
-    Renvoie {"points", "sortie", "entree", "attente", "libre", "evite_suite"} : entre 'fin' et
+    tours              : tours déjà construites [(centre, rayon), …], que le trajet contourne
+    tour               : rayon de la tour à construire pendant cette attente (0 : pas de tour)
+    Renvoie {"points", "sortie", "entree", "attente", "libre", "evite_suite", "tour"} : entre 'fin' et
     'sortie', et entre 'entree' et 'debut', la buse est à hauteur de cordon ; entre les deux, elle
     est levée. Au départ du dessin, le trajet commence au point d'attente ; à la fin, il s'y arrête.
     'libre' est faux s'il a fallu passer au-dessus du béton déjà imprimé ; 'evite_suite' est faux
     s'il a fallu passer au-dessus de lignes à imprimer ensuite (le béton qui coule y tombe).
+    'tour' est vrai si la tour tient autour du point d'attente (sinon : pas de tour, un tas).
     """
     essai = None
     for lignes in (list(imprime) + list(futur), list(imprime)):
         evite_suite = len(lignes) == len(imprime) + len(futur)
-        zone = obstacles(lignes, rayon, cadre)
+        zone = obstacles(lignes, rayon, cadre, tours)
         marge = rayon + 2.0
         ok = True
         points = []
@@ -190,7 +226,13 @@ def trajet_de_pause(fin, avant_fin, debut, apres_debut, imprime, futur, envelopp
             entree = degager(debut, direction(apres_debut, debut), zone, marge)
             ok = ok and entree is not None
             entree = entree or tuple(debut[:2])
-        attente = point_d_attente(sortie or entree, enveloppe, cadre, zone, rayon)
+        # les petits prolongements imprimés pour sortir et entrer : la tour reste aussi à l'écart d'eux
+        prolongements = [[tuple(fin[:2]), sortie]] if fin is not None else []
+        prolongements += [[entree, tuple(debut[:2])]] if debut is not None else []
+        autour = enveloppe
+        if tour:
+            autour = unary_union([enveloppe] + [LineString(s).buffer(1.0) for s in prolongements])
+        attente = point_d_attente(sortie or entree, autour, cadre, zone, rayon, tours, tour)
         ok = ok and attente is not None
         attente = attente or sortie or entree
         if fin is not None:
@@ -204,7 +246,13 @@ def trajet_de_pause(fin, avant_fin, debut, apres_debut, imprime, futur, envelopp
             ok = ok and retour is not None
             points += (retour or [attente, entree])[1:] + [tuple(debut[:2])]
         essai = {"points": points, "sortie": sortie, "entree": entree, "attente": attente, "libre": ok,
-                 "evite_suite": ok and evite_suite}
+                 "evite_suite": ok and evite_suite, "tour": False}
         if ok:
             break
+    if tour and essai["attente"] is not None:
+        # la tour (son cordon) tient dans le cadre, loin du béton imprimé, des lignes à venir et des tours
+        tout = obstacles(list(imprime) + list(futur) + prolongements, rayon, cadre, tours)
+        centre = Point(essai["attente"])
+        essai["tour"] = cadre.contains(centre.buffer(tour + rayon / 2)) and \
+            not tout.intersects(centre.buffer(tour + ECART_TOUR))
     return essai

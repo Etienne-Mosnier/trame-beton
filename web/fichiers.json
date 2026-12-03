@@ -17,6 +17,7 @@
  "trame/moteur/__init__.py",
  "trame/moteur/deplacements.py",
  "trame/moteur/enchainement.py",
+ "trame/moteur/reglage_debit.py",
  "trame/parametres.py",
  "trame/robot/__init__.py",
  "trame/robot/alertes.py",

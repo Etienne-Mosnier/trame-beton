@@ -127,8 +127,10 @@ def depart_et_fin(resultat):
     trajets buse levée ne passent ni au-dessus du béton imprimé, ni si possible au-dessus des
     endroits où des cordons seront imprimés (le béton qui coule y tomberait)."""
     titre = "Départ et fin à côté du dessin"
-    bloques = [cle for cle in ("depart", "fin") if resultat.get(cle) and not resultat[cle]["libre"]]
-    noms = {"depart": "le départ", "fin": "la fin"}
+    # avec une ligne de réglage du débit, la buse va du départ à cette ligne, puis de son arrêt au dessin
+    cles = [cle for cle in ("depart", "reglage_debit", "fin") if resultat.get(cle)]
+    bloques = [cle for cle in cles if not resultat[cle]["libre"]]
+    noms = {"depart": "le départ", "reglage_debit": "le passage de la ligne de réglage au dessin", "fin": "la fin"}
 
     def segments_de(cles):
         return [[a, b] for cle in cles for a, b in zip(resultat[cle]["trajet"], resultat[cle]["trajet"][1:])]
@@ -138,14 +140,51 @@ def depart_et_fin(resultat):
                         "Pour %s, aucun passage entre les lignes : la buse passerait au-dessus du béton (trajet "
                         "en rouge). Changer l'ordre des calques." % " et ".join(noms[c] for c in bloques),
                         segments=segments_de(bloques))
-    depart = resultat.get("depart")
-    if depart and not depart.get("evite_suite", True):
+    au_dessus = [cle for cle in cles if cle != "fin" and not resultat[cle].get("evite_suite", True)]
+    if au_dessus:
         return controle(titre, "alerte",
                         "Pour atteindre le début du premier calque, la buse passe au-dessus d'endroits où des "
                         "cordons seront imprimés (trajet en rouge) : le béton qui coule déjà y tombe sur la "
                         "palette. Pour l'éviter, commencer par un calque qui touche le bord du dessin (changer "
-                        "l'ordre des calques).", segments=segments_de(["depart"]))
+                        "l'ordre des calques).", segments=segments_de(au_dessus))
     return controle(titre, "ok", "La buse attend à côté du dessin que l'on démarre puis coupe la pompe.")
+
+
+def longueur_texte(mm):
+    """1000 -> « 1 m », 1500 -> « 1,5 m », 800 -> « 80 cm »."""
+    if mm >= 1000:
+        return ("%g m" % round(mm / 1000, 2)).replace(".", ",")
+    return "%g cm" % round(mm / 10)
+
+
+def tours_des_pauses(resultat, noms, hauteur_max):
+    """Pendant chaque pause, la buse construit une tour spiralée à côté du dessin avec le béton
+    qui coule (hauteur_max en mm au plus). Sans la place pour la tour, le béton fait un tas."""
+    pauses = resultat.get("pauses", [])
+    titre = "Tours des pauses : %d sur %d" % (sum(1 for p in pauses if p.get("tour")), len(pauses))
+    sans = [p for p in pauses if not p.get("tour")]
+    if not sans:
+        return controle(titre, "ok", "Pendant chaque pause, la buse construit une tour spiralée à côté du dessin avec "
+                                     "le béton qui coule (%g cm au plus), puis attend au-dessus." % (hauteur_max / 10))
+    ou = ", ".join("après « %s » (couche %d)" % (noms[p["calque"]], p["couche"]) for p in sans)
+    return controle(titre, "alerte",
+                    "Pause %s : pas la place pour la tour à côté du dessin. Le béton qui coule pendant la pause "
+                    "fait un tas au point d'attente (anneau rouge). Pour lui faire de la place, réduire la taille "
+                    "du dessin, ou choisir « relié » à cet endroit." % ou,
+                    points=[p["point"] for p in sans])
+
+
+def reglage_du_debit(resultat, longueur):
+    """Ligne de réglage du débit (longueur en mm) : imprimée juste après le départ, dans une zone
+    libre de la palette, à côté du dessin ; la buse s'arrête ensuite pour régler la pompe."""
+    titre = "Ligne de réglage du débit (%s en zigzag)" % longueur_texte(longueur)
+    if resultat.get("reglage_debit"):
+        return controle(titre, "ok", "Imprimée juste après le départ, à côté du dessin ; la buse s'arrête ensuite "
+                                     "pour régler le débit de la pompe, puis va au dessin.")
+    return controle(titre, "alerte",
+                    "Pas de place libre à côté du dessin pour la ligne de réglage du débit (%s de cordon en "
+                    "zigzag) : elle n'est pas imprimée. Pour lui faire de la place, réduire la taille du dessin."
+                    % longueur_texte(longueur))
 
 
 def lignes_trop_proches(calques, ecart_min, pas=2.0):
@@ -245,14 +284,19 @@ def controler(resultat, calques, noms, reglages):
     resultat : sortie de enchainement.calculer_trace
     calques  : courbes placées de chaque calque imprimé (listes de LineString), dans l'ordre
     noms     : noms de ces calques
-    reglages : largeur_cordon, rayon_courbure_min, palette
+    reglages : largeur_cordon, rayon_courbure_min, palette, reglage_debit (longueur demandée
+               de la ligne de réglage du débit, en mm ; absent ou 0 : pas de ligne de réglage) et
+               tour_pause (hauteur maximale des tours des pauses, en mm ; absent ou 0 : pas de tour)
     """
     toutes = [c for calque in calques for c in calque]
     return [
         sur_la_palette(resultat, reglages["palette"], 0.0),
         liaisons_ajoutees(resultat, noms),
         *([pauses_sans_survol(resultat, noms)] if resultat.get("pauses") else []),
+        *([tours_des_pauses(resultat, noms, reglages["tour_pause"])]
+          if resultat.get("pauses") and reglages.get("tour_pause") else []),
         depart_et_fin(resultat),
+        *([reglage_du_debit(resultat, reglages["reglage_debit"])] if reglages.get("reglage_debit") else []),
         lignes_trop_proches(calques, 2 * reglages["largeur_cordon"]),
         croisements_rasants(calques),
         virages_serres(toutes, reglages["rayon_courbure_min"], "dessin"),

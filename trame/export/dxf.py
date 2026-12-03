@@ -7,7 +7,8 @@ import io
 
 import ezdxf
 
-from trame.export.commun import attentes, lignes_et_liaisons, noms_des_calques, reperes_palette, sommets_des_bosses
+from trame.export.commun import (CALQUE_REGLAGE, CALQUE_TOURS, attentes, lignes_et_liaisons, noms_des_calques,
+                                 reperes_palette, sommets_des_bosses, tours_des_pauses)
 
 # couleurs AutoCAD (ACI) : gris, bleu, vert, magenta, orange — comme l'aperçu
 COULEURS = [8, 5, 3, 6, 30]
@@ -49,6 +50,15 @@ def exporter_dxf(resultat, palette, noms=None):
     attributs = calque("LIAISONS", 1)
     for poly in liaisons:
         msp.add_polyline3d(poly, dxfattribs=attributs)
+
+    # ligne de réglage du débit : imprimée juste après le départ, à côté du dessin
+    if resultat.get("reglage_debit"):
+        msp.add_polyline3d(resultat["reglage_debit"]["ligne"], dxfattribs=calque(CALQUE_REGLAGE, 9))
+    # tours des pauses : la spirale la plus haute (la tour monte tant que la pause dure)
+    if tours_des_pauses(resultat):
+        attributs = calque(CALQUE_TOURS, 9)
+        for _, _, _, spirale in tours_des_pauses(resultat):
+            msp.add_polyline3d(spirale, dxfattribs=attributs)
 
     attributs = calque("BOSSES", 2)
     for x, y, z in sommets_des_bosses(waves):

@@ -39,7 +39,7 @@ UNITES_DXF = {0: 1.0, 1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0}
 # Calques que l'on n'imprime pas au départ (on peut les rallumer dans l'aperçu) : cadre du
 # gabarit et calques des exports de l'aperçu, pour qu'un fichier exporté se réimporte.
 NON_IMPRIMES = {"palette", "cadre", "gabarit", "contour", "liaisons", "bosses", "sommets des bosses",
-                "chemin", "sauts", "deplacements", "pauses"}
+                "chemin", "sauts", "deplacements", "pauses", "reglage du debit", "tours des pauses"}
 
 # Éléments SVG qui ne sont pas des dessins (styles, définitions, données d'Illustrator…).
 SVG = "http://www.w3.org/2000/svg"

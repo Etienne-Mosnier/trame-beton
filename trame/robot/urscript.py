@@ -10,6 +10,10 @@ Principes (CDC §9) :
 - pauses : le robot s'arrête au point d'attente (à côté du dessin) et attend que quelqu'un
   appuie sur « Continuer » sur la tablette. L'extrusion est continue : le programme ne coupe pas
   la pompe, le béton coule pendant la pause (le message le rappelle).
+- tour d'une pause : pendant que le message attend « Continuer » (dans un fil à part,
+  attendre_continuer), la buse construit avec le béton qui coule une tour spiralée à côté du
+  dessin, jusqu'à ce que l'on appuie (ou jusqu'à sa hauteur maximale : elle attend alors
+  au-dessus). Elle repart de là levée au-dessus de la tour, puis redescend au calque suivant.
 
 Le texte généré est en ASCII (sans accents) par prudence pour le contrôleur.
 VALIDER DANS URSIM AVANT TOUT PASSAGE SUR LE ROBOT.
@@ -18,6 +22,7 @@ VALIDER DANS URSIM AVANT TOUT PASSAGE SUR LE ROBOT.
 import math
 import unicodedata
 
+from trame.moteur.deplacements import TOUR_SEGMENTS
 from trame.robot.calibration import pose_ur, vecteur_rotation
 
 # Écart en dessous duquel deux points consécutifs n'en font qu'un (mm).
@@ -122,7 +127,65 @@ def fonctions_extrusion(extrusion):
     ]
 
 
-def generer(path, repere, reglages, entete=(), simulation=False, pauses=()):
+def texte(message):
+    """Texte entre guillemets pour le programme : sans accents ni guillemets doubles."""
+    return '"%s"' % ascii(message).replace('"', "'")
+
+
+def fil_continuer():
+    """Le fil qui attend « Continuer » pendant que la buse construit une tour : le message
+    bloque ce fil seulement, le robot continue de bouger ; on y répond en appuyant."""
+    return ["  global continuer = False",
+            '  global question = ""',
+            '  global titre = ""',
+            "  thread attendre_continuer():",
+            "    popup(question, title=titre, blocking=True)",
+            "    global continuer = True",
+            "  end"]
+
+
+def lignes_de_tour(numero, message, tour, attente, hauteur_buse, levee):
+    """Pause avec tour : le message s'affiche (fil attendre_continuer) ; pendant ce temps, la buse
+    va au bord de la tour, descend sur la palette et monte en spirale ('pas' mm par tour) tant
+    que l'on n'a pas appuyé sur « Continuer », jusqu'à tour["hauteur_max"] au plus. Elle remonte
+    ensuite de 'levee' au-dessus de la tour (haut_tour, jamais plus bas que le point d'attente) et
+    attend au-dessus de son centre.
+    tour : {"centre": (x, y), "rayon", "pas", "hauteur_max"} en mm ; attente : point d'attente
+    (buse comprise). Renvoie les lignes URScript."""
+    cx, cy = tour["centre"]
+    r, za = tour["rayon"], attente[2]
+    bord = "%.2f + %s * cos(angle_tour), %.2f + %s * sin(angle_tour)" % (cx, nombre(r, 2), cy, nombre(r, 2))
+    return [
+        "  # pause %d : tour spiralee avec le beton qui coule, pendant que le message attend Continuer" % numero,
+        '  textmsg("trame-beton : pause %d, tour")' % numero,
+        "  global question = %s" % texte(message),
+        '  global titre = "trame-beton : pause %d"' % numero,
+        "  global continuer = False",
+        "  fil = run attendre_continuer()",
+        "  movel(pt(%.2f, %.2f, %.2f), a=A, v=V)" % (cx + r, cy, za),
+        "  movel(pt(%.2f, %.2f, %.2f), a=A, v=VA)" % (cx + r, cy, hauteur_buse),
+        "  angle_tour = 0.0",
+        "  z_tour = %s" % nombre(hauteur_buse, 2),
+        "  while (not continuer) and (z_tour < %s):" % nombre(hauteur_buse + tour["hauteur_max"], 2),
+        "    angle_tour = angle_tour + %s" % nombre(2 * math.pi / TOUR_SEGMENTS, 6),
+        "    z_tour = z_tour + %s" % nombre(tour["pas"] / TOUR_SEGMENTS, 5),
+        "    movep(pt(%s, z_tour), a=A, v=V, r=0.002)" % bord,
+        "  end",
+        "  haut_tour = z_tour + %s" % nombre(levee, 2),
+        "  if haut_tour < %s:" % nombre(za, 2),
+        "    haut_tour = %s" % nombre(za, 2),
+        "  end",
+        "  movel(pt(%s, haut_tour), a=A, v=VA)" % bord,
+        "  movel(pt(%.2f, %.2f, haut_tour), a=A, v=V)" % (cx, cy),
+        "  while not continuer:",
+        "    sync()",
+        "  end",
+        "  join fil",
+        '  textmsg("trame-beton : reprise")',
+    ]
+
+
+def generer(path, repere, reglages, entete=(), simulation=False, pauses=(), tours=None):
     """Texte du programme URScript.
 
     path     : parcours de la buse, points (x, y, z) en mm dans le repère de la palette
@@ -133,7 +196,11 @@ def generer(path, repere, reglages, entete=(), simulation=False, pauses=()):
     simulation : True = calibration de simulation ; le programme prévient au démarrage
     pauses   : [(indice dans path, message), …] : le robot s'arrête au point path[indice] et
                attend « Continuer » avec ce message
+    tours    : {indice dans path: {"centre", "rayon", "pas", "hauteur_max"}} : à ces pauses, la buse
+               construit une tour pendant que le message attend (lignes_de_tour) ; elle repart
+               levée au-dessus de la tour (haut_tour) jusqu'à la descente vers le calque suivant
     """
+    tours = tours or {}
     outil, imp, extrusion = reglages["outil"], reglages["impression"], reglages["extrusion"]
     # le parcours coupé aux points d'attente : un morceau entre deux pauses
     coupes = sorted(i for i, _ in pauses)
@@ -141,6 +208,8 @@ def generer(path, repere, reglages, entete=(), simulation=False, pauses=()):
     morceaux = [preparer_points(path[a:b + 1], imp["hauteur_buse"], imp["longueur_max_segment"])
                 for a, b in zip(bornes, bornes[1:])]
     messages = [m for _, m in sorted(pauses)]
+    # hauteur du trajet levé au point d'attente de chaque pause (buse comprise)
+    attentes = [(path[i][2] if len(path[i]) > 2 else 0.0) + imp["hauteur_buse"] for i in coupes]
     points = [p for m in morceaux for p in m]
     if len(points) < 2:
         raise ValueError("Le chemin est vide : rien à imprimer.")
@@ -161,6 +230,10 @@ def generer(path, repere, reglages, entete=(), simulation=False, pauses=()):
     if pauses:
         lignes.append("# %d pause(s) : le robot attend Continuer a cote du dessin ; le beton continue de couler"
                       % len(pauses))
+    if any(i in tours for i in coupes):
+        lignes.append("# %d pause(s) avec une tour : pendant que le message attend Continuer, la buse construit "
+                      "une tour spiralee avec le beton qui coule (fil attendre_continuer) : A VERIFIER DANS URSIM"
+                      % sum(1 for i in coupes if i in tours))
     lignes += [
                "def trame_beton():",
                "  set_tcp(%s)" % pose(tcp),
@@ -176,12 +249,14 @@ def generer(path, repere, reglages, entete=(), simulation=False, pauses=()):
                % (nombre(rx), nombre(ry), nombre(rz)),
                "  end"]
     lignes += fonctions_extrusion(extrusion)
+    if any(i in tours for i in coupes):
+        lignes += fil_continuer()
     if simulation:
         lignes.append('  popup("Calibration de SIMULATION : ne pas lancer sur le vrai robot.", '
                       'title="trame-beton", warning=True, blocking=True)')
 
-    def p_txt(p, dz=0.0):
-        return "pt(%.2f, %.2f, %.2f)" % (p[0], p[1], p[2] + dz)
+    def p_txt(p, dz=0.0, z=None):
+        return "pt(%.2f, %.2f, %s)" % (p[0], p[1], z or "%.2f" % (p[2] + dz))
 
     premier, dernier = points[0], points[-1]
     lignes += ['  textmsg("trame-beton : approche")',
@@ -189,17 +264,25 @@ def generer(path, repere, reglages, entete=(), simulation=False, pauses=()):
                "  movel(%s, a=A, v=VA)" % p_txt(premier),
                "  extrusion_on()",
                '  textmsg("trame-beton : impression")']
+    apres_tour = False      # le morceau commence au-dessus d'une tour
     for numero, morceau in enumerate(morceaux):
         rayons = rayons_arrondi(morceau, imp["rayon_raccord"])
+        leve = apres_tour       # encore levé au-dessus de la tour (jusqu'à la descente)
         for avant, p, r in zip(morceau, morceau[1:-1], rayons[1:-1]):
             # montée et descente des pauses : à la vitesse d'approche
             vitesse = "VA" if math.dist(avant[:2], p[:2]) < 0.01 else "V"
-            lignes.append("  movep(%s, a=A, v=%s, r=%s)" % (p_txt(p), vitesse, nombre(r / 1000, 5)))
+            leve = leve and p[2] >= attentes[numero - 1] - 0.01
+            lignes.append("  movep(%s, a=A, v=%s, r=%s)"
+                          % (p_txt(p, z="haut_tour" if leve else None), vitesse, nombre(r / 1000, 5)))
         lignes.append("  movel(%s, a=A, v=V)" % p_txt(morceau[-1]))
-        if numero < len(messages):
+        apres_tour = numero < len(messages) and coupes[numero] in tours
+        if apres_tour:
+            lignes += lignes_de_tour(numero + 1, messages[numero], tours[coupes[numero]], morceau[-1],
+                                     imp["hauteur_buse"], h)
+        elif numero < len(messages):
             lignes += ['  textmsg("trame-beton : pause %d")' % (numero + 1),
-                       '  popup("%s", title="trame-beton : pause %d", blocking=True)'
-                       % (ascii(messages[numero]).replace('"', "'"), numero + 1),
+                       '  popup(%s, title="trame-beton : pause %d", blocking=True)'
+                       % (texte(messages[numero]), numero + 1),
                        '  textmsg("trame-beton : reprise")']
     lignes += ["  extrusion_off()",
                "  movel(%s, a=A, v=VA)" % p_txt(dernier, h),

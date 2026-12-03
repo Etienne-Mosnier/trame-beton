@@ -9,12 +9,20 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
-import { preparer, URL_PYODIDE } from "./pyodide_trame.mjs?v=a44e14a02509";
-import { creerBuse, creerRobot } from "./robot.js?v=a44e14a02509";
+import { preparer, URL_PYODIDE } from "./pyodide_trame.mjs?v=bd9ab9281d43";
+import { creerBuse, creerRobot } from "./robot.js?v=bd9ab9281d43";
 
 // une couleur par série, dans l'ordre d'impression
 // noir, orange, orange brûlé, orange clair, gris : le rouge est gardé pour les problèmes
 const COULEURS = ["#111111", "#f97316", "#9a3412", "#fdba74", "#737373"];
+// ligne de réglage du débit (zigzag imprimé juste après le départ) : gris pierre
+const COULEUR_REGLAGE = "#a8a29e";
+// couleur du cordon d'une série du robot (-2 : ligne de réglage du débit)
+// tours des pauses : la buse les construit avec le béton qui coule pendant la pause
+const COULEUR_TOUR = "#d6d3d1";
+// série d'un point de l'animation : calque (0, 1…), ligne de réglage du débit (-2), tour d'une pause (-3)
+const couleurSerie = (serie) => (serie === -2 ? COULEUR_REGLAGE : serie === -3 ? COULEUR_TOUR
+  : COULEURS[serie % COULEURS.length]);
 // dimensions du cordon (mm) : celles réglées dans le panneau, reçues à chaque calcul
 const cordonReel = { largeur: 10, hauteur: 5 };
 
@@ -277,6 +285,9 @@ function dessinerTrame(resultat, exageration) {
       groupeTrame.add(cordon(vague, cordonReel.largeur, cordonReel.hauteur, COULEURS[i % COULEURS.length]));
     }
   });
+  if (resultat.reglage_debit) {
+    groupeTrame.add(cordon(resultat.reglage_debit.ligne, cordonReel.largeur, cordonReel.hauteur, COULEUR_REGLAGE));
+  }
   exagerer(resultat, exageration);
   redimensionner();
 }
@@ -304,7 +315,18 @@ function dessinerPauses(resultat, exageration) {
     groupePauses.add(anneau, texte);
   };
   (resultat.deplacements || []).forEach((dep, k) => attente(dep, resultat.pauses[k].point, `pause ${k + 1}`));
+  // tour de chaque pause, la plus haute (elle monte tant que la pause dure) : en transparence,
+  // à sa vraie hauteur (les bosses exagérées ne l'étirent pas)
+  for (const pause of resultat.pauses) {
+    if (!pause.tour) continue;
+    const tour = cordon(pause.tour.helice, cordonReel.largeur, cordonReel.hauteur, COULEUR_TOUR);
+    tour.material.transparent = true;
+    tour.material.opacity = 0.45;
+    tour.material.depthWrite = false;
+    groupePauses.add(tour);
+  }
   if (resultat.depart) attente(resultat.depart.trajet, resultat.depart.point, "départ");
+  if (resultat.reglage_debit) attente(resultat.reglage_debit.trajet, resultat.reglage_debit.point, "réglage");
   if (resultat.fin) attente(resultat.fin.trajet, resultat.fin.point, "fin");
 }
 
@@ -384,8 +406,8 @@ function calculerRobot() {
   for (let k = 2; k <= d.points.length - 1; k++) {
     if (k === d.points.length - 1 || d.series[k] !== serie) {
       const points = d.points.slice(debut, k);
-      if (points.length > 1 && serie >= 0) {
-        const maille = cordon(points, cordonReel.largeur, cordonReel.hauteur, COULEURS[serie % COULEURS.length]);
+      if (points.length > 1 && serie !== -1) {
+        const maille = cordon(points, cordonReel.largeur, cordonReel.hauteur, couleurSerie(serie));
         groupeCordon.add(maille);
         robot.lignes.push({ maille, debut, fin: k - 1 });
       }
@@ -830,8 +852,16 @@ function afficherBilan(r) {
       Les valeurs provisoires seront fixées pendant les essais.</p>`;
   $("info").textContent = r.info;
   $("message-dessin").textContent = r.message_dessin;
-  // légende : les calques dans l'ordre d'impression, chacun par-dessus les précédents
-  $("legende").innerHTML = r.calques.map((nom, i) => {
+  // légende : la ligne de réglage du débit, puis les calques dans l'ordre d'impression, chacun
+  // par-dessus les précédents
+  const reglage = r.reglage_debit
+    ? `<div><span class="pastille" style="background:${COULEUR_REGLAGE}"></span>réglage du débit : ` +
+      `${String(r.reglage_debit.longueur / 1000).replace(".", ",")} m en zigzag, avant le dessin</div>` : "";
+  const tours = r.pauses.filter((p) => p.tour);
+  const legendeTours = tours.length
+    ? `<div><span class="pastille" style="background:${COULEUR_TOUR}"></span>tour${tours.length > 1 ? "s" : ""} ` +
+      `des pauses : avec le béton qui coule, ${Math.round(tours[0].tour.helice.at(-1)[2] / 10)} cm au plus</div>` : "";
+  $("legende").innerHTML = reglage + legendeTours + r.calques.map((nom, i) => {
     const role = i === 0 ? "imprimé en premier" : i === 1 ? "passe par-dessus 1"
       : i === 2 ? "passe par-dessus 1 et 2" : `passe par-dessus 1 à ${i}`;
     const pause = r.pauses.some((p) => p.calque === nom && p.couche === 1) && i < r.calques.length - 1
