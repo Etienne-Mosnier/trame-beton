@@ -15,7 +15,8 @@ temps, le programme ne peut pas arrêter la pompe. Le moteur :
 2. répète le tout pour les couches 2, 3… (la trame réimprimée par-dessus elle-même) ;
 3. trace le trajet de chaque pause, et du départ et de la fin (tracer_pauses) : un petit
    prolongement imprimé pour sortir du cordon, un trajet buse levée, un petit prolongement pour
-   entrer dans le calque suivant ;
+   entrer dans le calque suivant. Juste après le départ, si on la demande, la ligne de réglage du
+   débit (1 m en zigzag le long du dessin, reglage_debit.py), suivie d'un arrêt comme une pause ;
 4. pose chaque point imprimé sur le béton déjà imprimé dessous (poser) : à chaque croisement, le
    passage le plus récent monte au-dessus des plus anciens, sur toute la largeur du cordon
    franchi, y compris dans un même calque (une boucle passe par-dessus son propre début).
@@ -38,6 +39,7 @@ from shapely.geometry import LineString, MultiLineString, Point, box
 from shapely.ops import nearest_points, substring
 
 from trame.moteur.deplacements import trajet_de_pause
+from trame.moteur.reglage_debit import placer_zigzag
 
 TOL = 0.5      # mm : deux bouts plus proches que ça se touchent (courbe fermée, pas de liaison)
 PAS = 1.0      # mm : pas du calcul des hauteurs le long du chemin
@@ -406,28 +408,46 @@ def poser(morceaux, amp, d, rayon=None, exclusion=None):
 # --- tout en un ---------------------------------------------------------------------------
 
 
-def tracer_pauses(morceaux, enveloppe, cadre, rayon):
+def tracer_pauses(morceaux, enveloppe, cadre, rayon, zigzag=None, tour_pause=0.0):
     """Remplace chaque pause par le trajet de la buse, vu de dessus (deplacements.py), et ajoute
     un départ et une fin à côté du dessin (le béton coule déjà au départ, et encore à la fin).
+    zigzag : ligne de réglage du débit (reglage_debit.py), imprimée juste après le départ et
+    suivie d'un arrêt (rôle « reglage ») avant le dessin ; None : pas de ligne de réglage.
+    tour_pause : rayon de la tour spiralée que la buse construit pendant chaque pause avec le
+    béton qui coule (0 : pas de tour) ; les trajets suivants contournent les tours.
     Chaque trajet devient :
       - un prolongement imprimé, à hauteur de cordon, pour sortir du cordon (sauf au départ) :
         ajouté au bout de la ligne qui se termine ;
       - le trajet buse levée, qui ne pose pas de béton : {"nature": "pause", "role": "depart",
-        "pause" ou "fin", "route": [(x, y), …], "attente", "libre", "evite_suite"} ;
+        "reglage", "pause" ou "fin", "route": [(x, y), …], "attente", "libre", "evite_suite",
+        "tour": (centre, rayon) de la tour de la pause, ou None} ;
       - un prolongement imprimé pour entrer dans le calque suivant (sauf à la fin) : ajouté au
         début de sa première ligne.
     Les trajets sont calculés dans l'ordre : chacun évite aussi les prolongements déjà imprimés.
     (De nouvelles listes de points : les couches partagent celles de la première.)"""
+    if zigzag:
+        premier = morceaux[0]
+        debut = {"calque": premier["calque"], "couche": premier["couche"]}
+        morceaux = [dict(debut, nature="reglage", points=list(zigzag)),
+                    dict(debut, nature="pause", role="reglage", points=[zigzag[-1], premier["points"][0]])] + \
+            list(morceaux)
+
+    tours = []      # tours déjà construites : [(centre, rayon), …]
+
     def trajet(fin, debut, imprime, futur, role, m):
         t = trajet_de_pause(fin[-1] if fin else None, fin[-2] if fin else None,
                             debut[0] if debut else None, debut[1] if debut else None,
-                            imprime, futur, enveloppe, cadre, rayon)
+                            imprime, futur, enveloppe, cadre, rayon,
+                            tours=list(tours), tour=tour_pause if role == "pause" else 0.0)
         points = t["points"]
         i_sortie = 1 if t["sortie"] is not None else 0
         i_entree = len(points) - 2 if t["entree"] is not None else len(points) - 1
+        tour = (tuple(t["attente"]), tour_pause) if t["tour"] else None
+        if tour:
+            tours.append(tour)
         pause = {"calque": m["calque"], "couche": m["couche"], "nature": "pause", "role": role,
                  "route": points[i_sortie:i_entree + 1], "attente": t["attente"], "libre": t["libre"],
-                 "evite_suite": t["evite_suite"], "points": []}
+                 "evite_suite": t["evite_suite"], "tour": tour, "points": []}
         sortie = tuple(points[1]) if t["sortie"] is not None else None
         entree = tuple(points[-2]) if t["entree"] is not None else None
         return pause, sortie, entree
@@ -447,7 +467,7 @@ def tracer_pauses(morceaux, enveloppe, cadre, rayon):
         imprime = [x["points"] for x in sortie_finale if x["nature"] != "pause"]
         futur = [x["points"] for x in morceaux[k + 1:] if x["nature"] != "pause"]
         pause, sortie, entree = trajet(sortie_finale[-1]["points"], morceaux[k + 1]["points"], imprime, futur,
-                                       "pause", m)
+                                       m.get("role", "pause"), m)
         sortie_finale[-1] = dict(sortie_finale[-1], points=list(sortie_finale[-1]["points"]) + [sortie])
         sortie_finale.append(pause)
         a_prefixer = entree
@@ -461,20 +481,30 @@ def tracer_pauses(morceaux, enveloppe, cadre, rayon):
 
 
 def calculer_trace(calques, largeur_cordon=10.0, amp=5.0, d=None, couches=1, pauses=None,
-                   levee=50.0, cadre=None):
+                   levee=50.0, cadre=None, reglage_debit=0.0, marge=20.0, tour_pause=0.0):
     """Des calques à plat (dans l'ordre d'impression) au parcours 3D de la buse.
 
     pauses : pauses[i] vrai -> pause après le calque i ; après le dernier : entre deux couches.
     levee  : hauteur de la buse au-dessus de tout le béton imprimé, pendant une pause (mm).
     cadre  : là où la buse peut aller pendant une pause : polygone (palette dans la portée du
              robot) ou (xmin, ymin, xmax, ymax) ; par défaut, le dessin et 150 mm autour.
+    reglage_debit : longueur (mm) de la ligne de réglage du débit, un zigzag imprimé juste après
+             le départ, dans une zone libre du cadre (0 : pas de ligne de réglage) ;
+    marge  : son cordon reste à cette distance du bord du cadre (mm).
+    tour_pause : rayon (mm) de la tour spiralée construite pendant chaque pause avec le béton qui
+             coule (0 : pas de tour, le béton fait un tas au point d'attente).
 
     Renvoie un dictionnaire proche de celui de chemin.calculer_chemin :
         path         : tout le parcours de la buse (x, y, z), d'un seul tenant
         pauses       : {"point": point d'attente, "indice": sa place dans path, "calque", "couche",
-                        "libre"} pour chaque pause
+                        "libre", "tour": None ou {"centre", "rayon", "pas"} (la tour spiralée
+                        construite là pendant la pause, "pas" : montée par tour)} pour chaque pause
         depart, fin  : {"point", "indice", "libre", "evite_suite", "trajet"} : le parcours commence
                        et finit à côté du dessin (le béton coule déjà au départ, et encore à la fin)
+        reglage_debit : None (pas demandée, ou pas de place), ou la ligne de réglage du débit :
+                       {"ligne": ses points 3D, prolongements compris, "longueur": longueur du
+                        zigzag (mm), et l'arrêt qui la suit : "point", "indice", "libre",
+                        "evite_suite", "trajet"}
         deplacements : partie levée du parcours de chaque pause (3D)
         waves        : pour chaque calque, ses morceaux 3D (lignes et liaisons), toutes couches
         lignes       : pour chaque calque, ses lignes 3D seulement
@@ -493,7 +523,7 @@ def calculer_trace(calques, largeur_cordon=10.0, amp=5.0, d=None, couches=1, pau
                 "lignes": [[] for _ in calques], "liaisons": [], "jumps": [], "hits": [],
                 "controle": {"sauts": 0, "liaisons": 0, "liaisons_dans_calque": 0, "pauses": 0,
                              "pauses_bloquees": 0},
-                "info": "rien à imprimer"}
+                "reglage_debit": None, "info": "rien à imprimer"}
 
     enveloppe = enveloppe_du_dessin(calques)
     if cadre is None:
@@ -503,7 +533,14 @@ def calculer_trace(calques, largeur_cordon=10.0, amp=5.0, d=None, couches=1, pau
         cadre = box(*cadre)
     # le béton qui tombe pendant une pause ne doit pas toucher les cordons : un cordon d'écart, + 5 mm
     rayon = largeur_cordon + MARGE_PAUSE
-    morceaux = tracer_pauses(repeter(morceaux, couches, pause_entre_couches), enveloppe, cadre, rayon)
+    # ligne de réglage du débit : au plus près du début du dessin ; les points d'attente restent
+    # aussi à l'écart d'elle
+    zigzag = None
+    if reglage_debit > 0:
+        zigzag = placer_zigzag(morceaux[0]["points"][0], enveloppe, cadre, largeur_cordon, marge, reglage_debit)
+    autour = enveloppe if zigzag is None else enveloppe.union(LineString(zigzag).buffer(1.0))
+    morceaux = tracer_pauses(repeter(morceaux, couches, pause_entre_couches), autour, cadre, rayon, zigzag,
+                             tour_pause)
     # seul le béton imprimé à hauteur de cordon est posé : le trajet buse levée ne compte pas
     morceaux = poser(morceaux, amp, d, rayon=largeur_cordon / 2)
 
@@ -523,7 +560,8 @@ def calculer_trace(calques, largeur_cordon=10.0, amp=5.0, d=None, couches=1, pau
                     "evite_suite": m["evite_suite"], "trajet": trajet}
             if m["role"] == "pause":
                 deplacements.append(trajet)
-                infos_pauses.append(dict(info, calque=m["calque"], couche=m["couche"]))
+                tour = {"centre": m["tour"][0], "rayon": m["tour"][1], "pas": amp} if m.get("tour") else None
+                infos_pauses.append(dict(info, calque=m["calque"], couche=m["couche"], tour=tour))
             else:
                 bouts[m["role"]] = info
             path += leve
@@ -534,10 +572,13 @@ def calculer_trace(calques, largeur_cordon=10.0, amp=5.0, d=None, couches=1, pau
             trajet_en_cours.append(pts[0])     # la buse redescend au début du morceau suivant
             trajet_en_cours = None
         plus_haut = max(plus_haut, max(p[2] for p in pts))
-        waves[m["calque"]].append(pts)
-        if m["nature"] == "ligne":
+        if m["nature"] == "reglage":
+            ligne_reglage = pts                # ni un calque du dessin, ni une liaison
+        elif m["nature"] == "ligne":
+            waves[m["calque"]].append(pts)
             lignes[m["calque"]].append(pts)
         else:
+            waves[m["calque"]].append(pts)
             avant = morceaux[k - 1] if k > 0 else None
             dans_calque = bool(avant and avant["nature"] == "ligne" and avant["calque"] == m["calque"]
                                and avant["couche"] == m["couche"])
@@ -548,19 +589,27 @@ def calculer_trace(calques, largeur_cordon=10.0, amp=5.0, d=None, couches=1, pau
         deja_imprime.append(LineString([p[:2] for p in pts]))
         path += pts[1:] if path and math.dist(path[-1], pts[0]) < 1e-6 else pts
 
+    reglage = None
+    if zigzag:
+        reglage = dict(bouts["reglage"], ligne=ligne_reglage, longueur=round(LineString(zigzag).length, 1))
     n_dans = sum(1 for l in liaisons if l["dans_calque"])
     n_bloquees = sum(1 for p in infos_pauses if not p["libre"])
     info = ["calques : %d, couches : %d" % (len(calques), couches),
             "courbes par calque : %s" % [len(c) for c in calques],
             "liaisons ajoutées : %d (dont %d dans un calque en plusieurs morceaux)" % (len(liaisons), n_dans),
-            "pauses : %d (dont %d sans passage libre)" % (len(infos_pauses), n_bloquees),
+            "pauses : %d (dont %d sans passage libre)" % (len(infos_pauses), n_bloquees)
+            + (", tours : %d" % sum(1 for p in infos_pauses if p["tour"]) if tour_pause > 0 else ""),
             "hauteur max du béton : %.1f mm" % plus_haut,
             "parcours : 1 polyligne, %d points" % len(path)]
+    if reglage_debit > 0:
+        info.append("ligne de réglage du débit : %s" % ("%d traits en zigzag, %g mm" % (len(zigzag) - 1, reglage["longueur"])
+                                                         if zigzag else "pas de place"))
     return {
         "path": path,
         "pauses": infos_pauses,
         "deplacements": deplacements,
         "depart": bouts["depart"],
+        "reglage_debit": reglage,
         "fin": bouts["fin"],
         "waves": waves,
         "lignes": lignes,

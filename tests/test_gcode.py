@@ -1,6 +1,7 @@
 """Maquette G-code (WASP 2040, delta, Marlin, plateau rond de 200 mm) : la trame en vraie grandeur
 réduite dans le rapport cordon d'essai / cordon final, en X, Y et Z ; extrusion continue par le
-boîtier externe (pas d'axe E) ; arrêts M0 au départ, aux pauses et à la fin."""
+boîtier externe (pas d'axe E) ; arrêts M0 au départ, après la ligne de réglage du débit, aux
+pauses et à la fin."""
 
 import json
 import math
@@ -63,10 +64,11 @@ def test_arrets_au_depart_aux_pauses_et_a_la_fin():
     texte = json.loads(app.exporter("gcode", json.dumps({"largeur_essai": 1.5})))["texte"]
     lignes = texte.splitlines()
     arrets = [l for l in lignes if l.startswith("M0 ")]
-    assert arrets == ["M0 Lancer extrusion", "M0 Pause 1 : cliquer", "M0 Couper extrusion"]
-    # chaque arrêt attend la fin des mouvements, au point d'attente (à côté du dessin)
+    assert arrets == ["M0 Lancer extrusion", "M0 Reglage : cliquer", "M0 Pause 1 : cliquer", "M0 Couper extrusion"]
+    # chaque arrêt attend la fin des mouvements, au point d'attente (à côté du dessin) ; après le
+    # départ, la ligne de réglage du débit
     k = 1.5 / 10
-    for arret, attente in zip(arrets, [r["depart"], r["pauses"][0], r["fin"]]):
+    for arret, attente in zip(arrets, [r["depart"], r["reglage_debit"], r["pauses"][0], r["fin"]]):
         i = lignes.index(arret)
         assert lignes[i - 3].startswith("M400")
         position = next(l for l in reversed(lignes[:i]) if re.match(r"G[01] X", l))

@@ -1,0 +1,202 @@
+"""Tour des pauses : pendant une pause, le béton coule toujours ; la buse en fait une tour
+spiralée à côté du dessin, tant que l'on n'a pas appuyé sur « Continuer » (robot seulement)."""
+
+import io
+import json
+import math
+import pathlib
+import xml.etree.ElementTree as ET
+
+import ezdxf
+import pytest
+from shapely.geometry import LineString, Point, box
+
+from trame import app
+from trame.controles import tours_des_pauses
+from trame.moteur.deplacements import ECART_TOUR, TOUR_HAUTEUR_MAX, TOUR_RAYON, tour_complete
+from trame.moteur.enchainement import MARGE_PAUSE, calculer_trace
+from trame.robot import urscript
+from trame.robot.calibration import repere_palette
+
+DESSINS = pathlib.Path(__file__).resolve().parent.parent / "dessins"
+CADRE = (0, 0, 1200, 800)
+LARGEUR = 10
+AMP = 5.0
+SIMU = ([-197.0, -437.0, 8.7], [-197.0, 763.0, 8.7], [-997.0, -437.0, 8.7])
+REGLAGES = {
+    "outil": {"tcp": [174.4, 0, 28.86, 1.2092, 1.2092, 1.2092], "masse_kg": 0.1,
+              "centre_gravite": [174.4, 0, 28.86], "rotation_z": 0},
+    "impression": {"vitesse": 72, "rayon_raccord": 1.5, "acceleration": 500, "hauteur_buse": 5,
+                   "hauteur_approche": 50, "vitesse_approche": 20, "longueur_max_segment": 100},
+    "extrusion": {"active": True, "type": "digitale", "sortie": 3, "delai_depart": 0.5,
+                  "delai_arret": 0.2, "valeur_analogique": 0},
+}
+
+
+def cordons_imprimes(r):
+    """Axes de tous les cordons imprimés (lignes avec leurs prolongements, liaisons), vus de dessus."""
+    polys = [poly for calque in r["lignes"] for poly in calque] + [l["points"] for l in r["liaisons"]]
+    return [LineString([p[:2] for p in poly]) for poly in polys]
+
+
+def ecart_au_beton(centre, r):
+    """Écart (mm) entre le bord du cordon de la tour et le bord du cordon imprimé le plus proche."""
+    return min(l.distance(Point(centre)) for l in cordons_imprimes(r)) - TOUR_RAYON - LARGEUR
+
+
+def test_la_spirale_monte_d_une_couche_par_tour():
+    points = tour_complete((100, 200), 50, 5)
+    assert points[0] == pytest.approx((150, 200, 0))
+    assert points[-1][2] == pytest.approx(TOUR_HAUTEUR_MAX)
+    assert all(math.dist(p[:2], (100, 200)) == pytest.approx(50) for p in points)
+    # un tour plus loin, même endroit, une hauteur de couche plus haut
+    k = next(i for i in range(1, len(points)) if math.dist(points[i][:2], points[0][:2]) < 1e-6)
+    assert points[k][2] == pytest.approx(5)
+    # la hauteur monte régulièrement, sans à-coup
+    assert all(b[2] > a[2] for a, b in zip(points, points[1:]))
+
+
+def test_une_tour_a_cote_du_dessin_pendant_la_pause():
+    A = [[(400, 400), (800, 400)]]
+    B = [[(600, 300), (600, 500)]]
+    sans = calculer_trace([A, B], largeur_cordon=LARGEUR, amp=AMP, pauses=[True, False], cadre=CADRE)
+    r = calculer_trace([A, B], largeur_cordon=LARGEUR, amp=AMP, pauses=[True, False], cadre=CADRE,
+                       tour_pause=TOUR_RAYON)
+    assert sans["pauses"][0]["tour"] is None
+    pause = r["pauses"][0]
+    tour = pause["tour"]
+    assert tour["rayon"] == TOUR_RAYON and tour["pas"] == AMP
+    # autour du point d'attente, où la buse s'arrête
+    assert tour["centre"] == pytest.approx(pause["point"][:2])
+    # à 2 cm au moins de tout le béton (même s'il s'affaisse un peu), prolongements compris
+    assert ecart_au_beton(tour["centre"], r) >= ECART_TOUR + MARGE_PAUSE - 0.5
+    # sur la palette, cordon compris
+    assert box(*CADRE).contains(Point(tour["centre"]).buffer(TOUR_RAYON + LARGEUR / 2))
+    assert pause["libre"] and "tours : 1" in r["info"]
+
+
+def test_les_trajets_suivants_contournent_les_tours():
+    A = [[(300, 400), (900, 400)]]
+    B = [[(300, 500), (900, 500)]]
+    C = [[(300, 300), (900, 300)]]
+    r = calculer_trace([A, B, C], largeur_cordon=LARGEUR, amp=AMP, pauses=[True, True, False], cadre=CADRE,
+                       tour_pause=TOUR_RAYON)
+    t1, t2 = (p["tour"] for p in r["pauses"])
+    assert t1 and t2
+    # deux tours à 2 cm l'une de l'autre au moins
+    assert math.dist(t1["centre"], t2["centre"]) - 2 * TOUR_RAYON - LARGEUR >= ECART_TOUR + MARGE_PAUSE - 0.5
+    for t in (t1, t2):
+        assert ecart_au_beton(t["centre"], r) >= ECART_TOUR + MARGE_PAUSE - 0.5
+    # la buse levée ne passe jamais au-dessus d'une tour déjà construite : ni pendant la pause
+    # suivante, ni pour aller à la fin
+    tour_1 = Point(t1["centre"]).buffer(TOUR_RAYON + LARGEUR / 2)
+    for trajet in (r["deplacements"][1], r["fin"]["trajet"]):
+        assert not LineString([p[:2] for p in trajet]).intersects(tour_1)
+    assert all(p["libre"] for p in r["pauses"]) and r["fin"]["libre"]
+
+
+def test_pas_de_place_pour_la_tour():
+    # le dessin occupe toute la palette : la pause a un point d'attente, mais pas la place d'une tour
+    A = [[(20, 150), (380, 150)]]
+    B = [[(200, 20), (200, 280)]]
+    r = calculer_trace([A, B], largeur_cordon=LARGEUR, amp=AMP, pauses=[True, False], cadre=(0, 0, 400, 300),
+                       tour_pause=TOUR_RAYON)
+    pause = r["pauses"][0]
+    assert pause["tour"] is None and "tours : 0" in r["info"]
+    # le bilan le signale, à l'endroit de la pause
+    controle = tours_des_pauses(r, ["A", "B"], TOUR_HAUTEUR_MAX)
+    assert controle["statut"] == "alerte" and controle["titre"] == "Tours des pauses : 0 sur 1"
+    assert "après « A » (couche 1)" in controle["message"] and "tas" in controle["message"]
+    assert controle["points"] == [list(pause["point"])]
+
+
+def lignes_du_programme(tours):
+    # ligne, sortie, montée, attente (300, 0), retour levé, descente, ligne
+    path = [(0, 0, 0), (100, 0, 0), (120, 0, 0), (120, 0, 50), (300, 0, 50), (120, 40, 50), (120, 40, 0),
+            (0, 40, 0)]
+    texte = urscript.generer(path, repere_palette(*SIMU), REGLAGES, pauses=[(4, "Pause 1 : Continuer")], tours=tours)
+    return [l.strip() for l in texte.splitlines()], texte
+
+
+def test_programme_du_robot_avec_une_tour():
+    tour = {"centre": (300, 0), "rayon": 50, "pas": 5, "hauteur_max": 200}
+    lignes, texte = lignes_du_programme({4: tour})
+    # le message attend « Continuer » dans un fil à part : le robot continue de bouger
+    i_fil = lignes.index("thread attendre_continuer():")
+    assert lignes[i_fil + 1:i_fil + 4] == ["popup(question, title=titre, blocking=True)",
+                                           "global continuer = True", "end"]
+    assert 'popup("Pause 1 : Continuer", title="trame-beton : pause 1", blocking=True)' not in lignes
+    i = lignes.index('global question = "Pause 1 : Continuer"')
+    # la buse s'arrête au point d'attente, lance le message, va au bord de la tour et descend
+    assert lignes[i - 3].startswith("movel(pt(300.00, 0.00, 55.00)")
+    assert lignes[i + 2:i + 6] == ["global continuer = False", "fil = run attendre_continuer()",
+                                   "movel(pt(350.00, 0.00, 55.00), a=A, v=V)",
+                                   "movel(pt(350.00, 0.00, 5.00), a=A, v=VA)"]
+    # puis monte en spirale (une hauteur de couche par tour) jusqu'à « Continuer », 20 cm au plus
+    i_boucle = lignes.index("while (not continuer) and (z_tour < 205.00):")
+    assert lignes[i_boucle + 1] == "angle_tour = angle_tour + 0.261799"     # 15° par point
+    assert lignes[i_boucle + 2] == "z_tour = z_tour + 0.20833"              # 5 mm par tour de 24 points
+    assert lignes[i_boucle + 3] == \
+        "movep(pt(300.00 + 50.00 * cos(angle_tour), 0.00 + 50.00 * sin(angle_tour), z_tour), a=A, v=V, r=0.002)"
+    # elle remonte au-dessus de la tour, attend « Continuer » au-dessus de son centre
+    assert lignes[i_boucle + 5] == "haut_tour = z_tour + 50.00"
+    i_attente = lignes.index("while not continuer:")
+    assert lignes[i_attente - 1] == "movel(pt(300.00, 0.00, haut_tour), a=A, v=V)"
+    assert lignes[i_attente + 1:i_attente + 4] == ["sync()", "end", "join fil"]
+    # puis repart levée au-dessus de la tour, et ne redescend qu'au-dessus du calque suivant
+    suite = lignes[i_attente + 5:]
+    i_descente = next(i for i, l in enumerate(suite) if l.startswith("movep(pt(120.00, 40.00, 5.00)"))
+    leves = suite[:i_descente]
+    assert leves[-1].startswith("movep(pt(120.00, 40.00, haut_tour)")
+    assert all("haut_tour)" in l for l in leves)
+    assert "v=VA" in suite[i_descente] and "haut_tour" not in " ".join(suite[i_descente:])
+    assert "A VERIFIER DANS URSIM" in texte
+
+
+def test_programme_du_robot_sans_tour():
+    lignes, texte = lignes_du_programme({})
+    assert "thread attendre_continuer():" not in lignes and "haut_tour" not in texte
+    assert 'popup("Pause 1 : Continuer", title="trame-beton : pause 1", blocking=True)' in lignes
+
+
+def test_dans_l_apercu_le_programme_l_animation_et_les_exports():
+    texte = (DESSINS / "vagues.svg").read_text()
+    reglages = {"calques": ["A vagues", "B lignes"], "pauses": ["A vagues"]}
+    r = json.loads(app.calculer(json.dumps(reglages), texte, "vagues.svg"))
+    tour = r["pauses"][0]["tour"]
+    assert tour["rayon"] == TOUR_RAYON
+    assert tour["helice"][0][2] == 0 and tour["helice"][-1][2] == TOUR_HAUTEUR_MAX
+    controle = next(c for c in r["controles"] if c["titre"].startswith("Tours des pauses"))
+    assert controle["titre"] == "Tours des pauses : 1 sur 1" and controle["statut"] == "ok"
+    # robot : le message de la pause parle de la tour ; le programme la construit
+    messages = dict(app.messages_de_pause(app._dernier))
+    indice = app._dernier["resultat"]["pauses"][0]["indice"]
+    assert "la buse construit une tour a cote du dessin (20 cm au plus" in messages[indice]
+    script = json.loads(app.exporter("script"))["texte"]
+    assert script.count("fil = run attendre_continuer()") == 1
+    # animation : la tour la plus haute (série -3), la buse attend au-dessus, 5 cm plus haut
+    bras = json.loads(app.robot())
+    points, series, temps = bras["points"], bras["series"], bras["temps"]
+    spirale = [p for p, s in zip(points, series) if s == -3]
+    assert spirale and all(math.dist(p[:2], tour["centre"]) == pytest.approx(TOUR_RAYON, abs=0.02) for p in spirale)
+    assert max(p[2] for p in spirale) == pytest.approx(TOUR_HAUTEUR_MAX)
+    dessus = [tour["centre"][0], tour["centre"][1], TOUR_HAUTEUR_MAX + 50]
+    k = points.index(dessus)
+    assert series[k] == -1 and temps[k] - temps[k - 1] >= app.ATTENTE_ANIMATION
+    # elle repart à cette hauteur (pas de cordon déposé), jusqu'à la descente
+    assert points[k + 1][2] == TOUR_HAUTEUR_MAX + 50 and series[k + 1] == -1
+    # maquette WASP : pas de tour (M0 arrête tout), un arrêt à la pause comme avant
+    gcode = json.loads(app.exporter("gcode", json.dumps({"largeur_essai": 1.5})))["texte"]
+    assert "M0 Pause 1 : cliquer" in gcode
+    # exports : la tour dans son propre calque, éteint quand on réimporte le fichier
+    doc = ezdxf.read(io.StringIO(json.loads(app.exporter("dxf"))["texte"]))
+    spirales = doc.modelspace().query('POLYLINE[layer=="TOURS DES PAUSES"]')
+    assert len(spirales) == 1
+    assert max(v.dxf.location.z for v in spirales[0].vertices) == pytest.approx(TOUR_HAUTEUR_MAX)
+    svg = ET.fromstring(json.loads(app.exporter("svg"))["texte"])
+    assert svg.find("{http://www.w3.org/2000/svg}g[@id='tours']") is not None
+    from trame.dessin import lire_dessin
+    for format_fichier in ("dxf", "svg"):
+        d = lire_dessin(json.loads(app.exporter(format_fichier))["texte"], "export." + format_fichier)
+        calque = next(c for c in d["calques"] if c["nom"].lower().startswith("tours des pauses"))
+        assert not calque["imprime"], format_fichier

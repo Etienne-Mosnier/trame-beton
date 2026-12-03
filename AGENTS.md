@@ -22,6 +22,7 @@ dessin DXF / SVG ──> CALQUES (trame/dessin.py) : un calque = une ligne d'un 
    └─> ORDRE et PAUSES choisis dans l'aperçu (liste des calques, « relié » ou « pause »)
          └─> MOTEUR (trame/moteur/enchainement.py, deplacements.py) : un seul parcours de buse,
              bosses aux croisements, départ, pauses et fin à côté du dessin
+             + LIGNE DE RÉGLAGE DU DÉBIT (trame/moteur/reglage_debit.py) : 1 m en zigzag après le départ
                └─> CONTRÔLES (trame/controles.py) ──> APERÇU (web/)
                └─> EXPORTS : DXF/SVG (trame/export/), URScript robot (trame/robot/urscript.py),
                    G-code de la maquette WASP 2040 (trame/export/gcode.py)
@@ -58,6 +59,20 @@ dessin DXF / SVG ──> CALQUES (trame/dessin.py) : un calque = une ligne d'un 
   béton** (écart d'un cordon + 5 mm), attend « Continuer », puis revient. La buse sort d'une ligne
   et y entre par un petit prolongement imprimé (dessiné avec la ligne) ; le trajet buse levée ne
   compte pas comme béton posé (pas de bosse au-dessus).
+- **Tour des pauses** : pendant une pause, le béton coule toujours ; la buse en fait une tour
+  spiralée (rayon 5 cm, une hauteur de couche par tour) autour du point d'attente, à 2 cm au
+  moins de tout autre béton, tant que l'on n'a pas appuyé sur « Continuer » (20 cm au plus, puis
+  elle attend au-dessus). Elle repart levée au-dessus de la tour ; les trajets suivants la
+  contournent. Sans place pour la tour, le béton fait un tas et le bilan le signale. Robot
+  seulement (fil URScript qui attend « Continuer » : à valider dans URSim) ; pas de tour sur la
+  maquette WASP (`M0` arrête tout). Valeurs dans `trame/moteur/deplacements.py` (`TOUR_…`).
+- **Ligne de réglage du débit** : juste après le départ, la buse imprime un zigzag qui suit le tour
+  du dessin, à 5 cm de son cordon (2 cm à défaut), et finit au plus près de son début ; on y règle
+  le débit de la pompe. **Seule contrainte : 1 m de cordon.** Les traits partent vers l'extérieur
+  aussi loin que la place le permet (95 mm au plus) ; sans place, le cordon longe simplement le
+  dessin. Puis un arrêt (« Continuer »), comme une pause, avant d'aller au dessin. Aucune place
+  autour du dessin : elle n'est pas imprimée et le bilan le signale. Elle passe aussi dans la
+  maquette WASP (même parcours, mêmes arrêts).
 - Le **robot** ne va que dans sa zone de portée (`zone_de_travail` dans `trame/app.py`).
 - **Maquette WASP 2040** : delta, Marlin, plateau rond de 200 mm, extrusion par un boîtier
   externe (aucun axe E dans le G-code), arrêts `M0`. Voir `docs/MAQUETTE.md`.
