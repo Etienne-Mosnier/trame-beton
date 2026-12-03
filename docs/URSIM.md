@@ -31,6 +31,18 @@ Tant que la calibration de la palette n'est pas relevée, le programme utilise u
 - Le robot va au-dessus du premier point, descend lentement, puis suit tout le chemin
   **sans arrêt de protection** (*protective stop*) ni message « hors de portée ».
 - Le mouvement est régulier (pas d'arrêt à chaque point).
+- Le robot attend « Continuer » au départ, après la ligne de réglage du débit (zigzag de 1 m
+  imprimé juste après le départ, à côté du dessin), à chaque pause et à la fin.
+- **Tour des pauses** (à vérifier en priorité) : à chaque pause, pendant que le message est
+  affiché, le robot continue de bouger et monte une tour en spirale à côté du dessin (le béton
+  qui coule s'y empile). C'est voulu. Vérifier :
+  - que le message reste affiché pendant que le robot tourne ;
+  - qu'après « Continuer », le robot finit le petit arc en cours, remonte de 5 cm au-dessus de
+    la tour, passe au-dessus de son centre et repart vers le dessin sans redescendre avant ;
+  - qu'une pause laissée sans réponse s'arrête d'elle-même à 20 cm de haut : le robot attend
+    alors au-dessus de la tour, puis repart quand on appuie sur « Continuer ».
+  Si le robot s'arrête au lieu de tourner pendant le message, ou ne repart pas après
+  « Continuer », noter le message exact de PolyScope : la tour se fait alors autrement.
 - À la fin, la buse remonte de 5 cm.
 - Note la durée réelle et compare-la à celle annoncée dans l'aperçu.
 

@@ -118,13 +118,15 @@ def test_calculer_avec_pause():
     assert {"DEPLACEMENTS", "PAUSES"} <= {c.dxf.name for c in doc.layers}
     # le programme du robot s'arrête au point d'attente et attend « Continuer »
     script = json.loads(app.exporter("script"))["texte"]
-    # avertissement de simulation, départ (démarrer la pompe), la pause, fin (couper la pompe)
-    assert script.count("blocking=True") == 4
+    # avertissement de simulation, départ (démarrer la pompe), ligne de réglage du débit, la pause,
+    # fin (couper la pompe)
+    assert script.count("blocking=True") == 5
     assert "Pause 1, apres le calque 'A vagues' (couche 1)" in script
     assert "Demarrer la pompe" in script and "Couper la pompe" in script
+    assert "Ligne de reglage du debit finie" in script
     # la maquette s'arrête aux mêmes endroits (clic sur l'écran du WASP)
     maquette = json.loads(app.exporter("gcode", json.dumps({"largeur_essai": 1.5})))["texte"]
-    assert maquette.count("\nM0 ") == 3
+    assert maquette.count("\nM0 ") == 4
     # le robot ne dépose pas de cordon pendant le trajet à vide
     bras = json.loads(app.robot())
     assert -1 in bras["series"] and bras["hors_portee"] == []

@@ -7,7 +7,8 @@ cercles, d'autant plus grands que la bosse est haute.
 
 from xml.sax.saxutils import escape as echapper
 
-from trame.export.commun import LETTRES, attentes, lignes_et_liaisons, noms_des_calques, reperes_palette, sommets_des_bosses
+from trame.export.commun import (CALQUE_REGLAGE, CALQUE_TOURS, LETTRES, attentes, lignes_et_liaisons,
+                                 noms_des_calques, reperes_palette, sommets_des_bosses, tours_des_pauses)
 
 COULEURS = ["#6b7280", "#2563eb", "#16a34a", "#9333ea", "#d97706"]
 
@@ -42,6 +43,17 @@ def exporter_svg(resultat, palette, amp, noms=None):
         morceaux.append(calque("serie_%s" % LETTRES[i], echapper(nom), [
             '<polyline points="%s" fill="none" stroke="%s" stroke-width="2"/>' % (pts(p), couleur)
             for p in serie]))
+
+    if resultat.get("reglage_debit"):
+        morceaux.append(calque("reglage_debit", CALQUE_REGLAGE, [
+            '<polyline points="%s" fill="none" stroke="#a8a29e" stroke-width="2"/>'
+            % pts(resultat["reglage_debit"]["ligne"])]))
+
+    # tours des pauses, vues de dessus : un cercle (la tour monte tant que la pause dure)
+    if tours_des_pauses(resultat):
+        morceaux.append(calque("tours", CALQUE_TOURS, [
+            '<circle cx="%.2f" cy="%.2f" r="%.2f" fill="none" stroke="#a8a29e" stroke-width="2"/>'
+            % (centre[0], ly - centre[1], rayon) for _, centre, rayon, _ in tours_des_pauses(resultat)]))
 
     morceaux.append(calque("liaisons", "Liaisons", [
         '<polyline points="%s" fill="none" stroke="#e11d48" stroke-width="1"/>' % pts(p)

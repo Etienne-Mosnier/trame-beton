@@ -1,6 +1,11 @@
-"""Ce qui sert aux deux exports (DXF et SVG) : noms des calques, liaisons, attentes, bosses."""
+"""Ce qui sert aux deux exports (DXF et SVG) : noms des calques, liaisons, attentes, tours, bosses."""
+
+from trame.moteur.deplacements import tour_complete
 
 LETTRES = "ABCDE"
+# calques techniques (reconnus comme tels au réimport : pas imprimés)
+CALQUE_REGLAGE = "REGLAGE DU DEBIT"     # ligne de réglage du débit
+CALQUE_TOURS = "TOURS DES PAUSES"       # tours construites pendant les pauses
 
 
 def lignes_et_liaisons(resultat):
@@ -20,16 +25,26 @@ def noms_des_calques(nb, noms=None):
 
 
 def attentes(resultat):
-    """Parcours levé de la buse et point d'attente : départ, chaque pause, fin.
-    Renvoie [(nom, trajet 3D, point d'attente), …]."""
+    """Parcours levé de la buse et point d'attente : départ, arrêt après la ligne de réglage du
+    débit, chaque pause, fin. Renvoie [(nom, trajet 3D, point d'attente), …]."""
     sortie = []
     if resultat.get("depart"):
         sortie.append(("DEPART", resultat["depart"]["trajet"], resultat["depart"]["point"]))
+    if resultat.get("reglage_debit"):
+        sortie.append(("REGLAGE", resultat["reglage_debit"]["trajet"], resultat["reglage_debit"]["point"]))
     for numero, (dep, pause) in enumerate(zip(resultat.get("deplacements", []), resultat.get("pauses", [])), 1):
         sortie.append(("PAUSE %d" % numero, dep, pause["point"]))
     if resultat.get("fin"):
         sortie.append(("FIN", resultat["fin"]["trajet"], resultat["fin"]["point"]))
     return sortie
+
+
+def tours_des_pauses(resultat):
+    """Tour de chaque pause, la plus haute (celle d'une pause qui dure) :
+    [(nom, centre, rayon, points de la spirale 3D), …]."""
+    return [("PAUSE %d" % numero, p["tour"]["centre"], p["tour"]["rayon"],
+             tour_complete(p["tour"]["centre"], p["tour"]["rayon"], p["tour"]["pas"]))
+            for numero, p in enumerate(resultat.get("pauses", []), 1) if p.get("tour")]
 
 
 def sommets_des_bosses(waves):

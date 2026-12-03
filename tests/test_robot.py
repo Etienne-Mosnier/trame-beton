@@ -144,9 +144,15 @@ def test_vitesse_du_robot_reglable():
     assert "  V = 0.0360  # vitesse d'impression (m/s)" in script.splitlines()
     rapide = json.loads(app.calculer(json.dumps({"vitesse": 72}), texte, "vagues.svg"))
     assert lent["duree"] == pytest.approx(2 * rapide["duree"], abs=1)
-    # l'animation du robot suit la vitesse choisie
-    temps = json.loads(app.robot())["temps"]
-    assert temps[-2] - temps[1] == pytest.approx(rapide["longueur"] / 72, rel=0.05)
+    # l'animation du robot suit la vitesse choisie ; en plus : un arrêt de 3 s après la ligne de
+    # réglage du débit et à la fin, et les montées et descentes, à la vitesse d'approche
+    bras = json.loads(app.robot())
+    temps, points = bras["temps"], bras["points"]
+    assert rapide["reglage_debit"]
+    va = app.CONFIG["impression"]["vitesse_approche"]
+    verticales = sum(math.dist(a, b) for a, b in zip(points[1:-2], points[2:-1]) if math.dist(a[:2], b[:2]) < 0.01)
+    en_plus = 2 * app.ATTENTE_ANIMATION + verticales * (1 / va - 1 / 72)
+    assert temps[-2] - temps[1] == pytest.approx(rapide["longueur"] / 72 + en_plus, rel=0.02)
 
 
 def test_programme_avec_pauses():

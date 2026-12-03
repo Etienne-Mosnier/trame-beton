@@ -48,8 +48,12 @@ const rp = JSON.parse(app.calculer(JSON.stringify({ pauses: ["1 spirale", "2 bou
 if (rp.erreur) throw new Error(rp.erreur);
 console.log(`pauses : ${rp.pauses.length}, ${((performance.now() - debutPause) / 1000).toFixed(2)} s`);
 if (rp.pauses.length !== 4) throw new Error("4 pauses attendues (2 par couche)");
+const tours = rp.pauses.filter((p) => p.tour).length;
+console.log(`tours des pauses : ${tours} sur ${rp.pauses.length}`);
+if (tours === 0) throw new Error("Aucune tour de pause : il y a pourtant la place sur la palette");
 const sp = JSON.parse(app.exporter("script"));
 if (sp.erreur || !sp.texte.includes("trame-beton : pause 4")) throw new Error(`Programme avec pauses raté : ${sp.erreur}`);
+if (!sp.texte.includes("thread attendre_continuer():")) throw new Error("Programme sans le fil des tours");
 
 // exports DXF, SVG et programme du robot du dernier calcul (sans pause)
 JSON.parse(app.calculer(JSON.stringify({ calques: ["3 vagues", "1 spirale", "2 boucles"] }), texte, "spirales.dxf"));
@@ -72,7 +76,8 @@ const rc = JSON.parse(app.calculer(JSON.stringify({ pauses: ["1 spirale"] }), te
 if (rc.erreur) throw new Error(rc.erreur);
 const g = JSON.parse(app.exporter("gcode", JSON.stringify({ largeur_essai: 1.5 })));
 if (g.erreur) throw new Error(g.erreur);
-if ((g.texte.match(/\nM0 /g) || []).length !== 3) throw new Error("3 arrêts M0 attendus (départ, pause, fin)");
+if ((g.texte.match(/\nM0 /g) || []).length !== 4 || !g.texte.includes("\nM0 Reglage : cliquer"))
+  throw new Error("4 arrêts M0 attendus (départ, réglage du débit, pause, fin)");
 console.log(`G-code : ${Math.round(g.texte.length / 1024)} Ko`);
 
 console.log("OK");

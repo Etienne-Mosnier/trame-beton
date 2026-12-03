@@ -15,8 +15,16 @@ d'essai le plus large possible.
   `config/cellule.toml`, section `[wasp]`) doit être accordée avec le débit du boîtier.
 - Comme le robot, la machine **s'arrête et attend un clic sur son écran** (`M0`) :
   1. au départ, tête à côté du dessin : lancer l'extrusion, puis cliquer ;
-  2. à chaque pause : la tête est sortie du dessin sans passer au-dessus de l'argile ;
-  3. à la fin, tête à côté du dessin : couper l'extrusion, puis cliquer.
+  2. après la **ligne de réglage du débit** (le zigzag de 1 m du robot, réduit comme le reste,
+     imprimé juste après le départ à côté du dessin) : régler le débit du boîtier si besoin, puis
+     cliquer ;
+  3. à chaque pause : la tête est sortie du dessin sans passer au-dessus de l'argile. Pas de tour
+     sur la maquette (le robot, lui, monte une tour avec le béton qui coule) : `M0` arrête tous
+     les mouvements jusqu'au clic, l'argile fait donc un petit tas au point d'attente. Couper
+     l'extrusion sur le boîtier si la pause dure ;
+  4. à la fin, tête à côté du dessin : couper l'extrusion, puis cliquer.
+- La ligne de réglage fait partie de la maquette : elle longe le dessin, la maquette est donc un
+  peu plus grande, et le cordon d'essai le plus large qui tient sur le plateau peut diminuer.
 - `M84 S0` en tête : les moteurs ne sont jamais relâchés pendant un arrêt (sur une delta, la
   tête tomberait ou perdrait sa position).
 
