@@ -70,10 +70,17 @@ dessin DXF / SVG ──> CALQUES (trame/dessin.py) : un calque = une ligne d'un 
   du dessin, à 5 cm de son cordon (2 cm à défaut), et finit au plus près de son début ; on y règle
   le débit de la pompe. **Seule contrainte : 1 m de cordon.** Les traits partent vers l'extérieur
   aussi loin que la place le permet (95 mm au plus) ; sans place, le cordon longe simplement le
-  dessin. Puis un arrêt (« Continuer »), comme une pause, avant d'aller au dessin. Aucune place
-  autour du dessin : elle n'est pas imprimée et le bilan le signale. Elle passe aussi dans la
-  maquette WASP (même parcours, mêmes arrêts).
+  dessin. Ses pointes sont arrondies (6 mm de rayon) pour que la buse y garde sa vitesse. Puis un
+  arrêt (« Continuer »), comme une pause, avant d'aller au dessin. Aucune place autour du dessin :
+  elle n'est pas imprimée et le bilan le signale. Elle passe aussi dans la maquette WASP (même
+  parcours, mêmes arrêts).
 - Le **robot** ne va que dans sa zone de portée (`zone_de_travail` dans `trame/app.py`).
+- **Mouvement du robot** : reprend la recette du programme d'Établi (UR5e, fluide et fidèle à la
+  courbe) : `movep` raccordés (rayon réduit à 45 % du segment voisin le plus court), accélération
+  1,2 m/s², programme rangé en blocs de 500 lignes (`bloc_1`, `bloc_2`…), valeurs lues dans les
+  blocs déclarées `global`. La pompe débite toujours pareil : là où le robot doit ralentir dans un
+  virage, le cordon est plus épais ; le bilan du robot le signale (« Vitesse constante dans les
+  virages ») quand cela ajoute plus d'un quart de largeur de cordon de béton.
 - **Maquette WASP 2040** : delta, Marlin, plateau rond de 200 mm, extrusion par un boîtier
   externe (aucun axe E dans le G-code), arrêts `M0`. Voir `docs/MAQUETTE.md`.
 

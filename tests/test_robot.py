@@ -112,9 +112,15 @@ def test_programme():
     assert "  set_tcp(p[0.17440, 0.0, 0.02886, 1.20920, 1.20920, 1.20920])" in lignes
     assert "    set_standard_digital_out(3, True)" in lignes
     assert sum(l.strip().startswith("movep(") for l in lignes) == 3
-    assert "  movel(pt(210.00, 100.00, 10.00), a=A, v=V)" not in lignes   # bosse = movep
-    assert "  movep(pt(210.00, 100.00, 10.00), a=A, v=V, r=0.00150)" in lignes
+    assert "    movel(pt(210.00, 100.00, 10.00), a=A, v=V)" not in lignes   # bosse = movep
+    # le parcours est dans un bloc (fonction), appelé après l'approche
+    assert "    movep(pt(210.00, 100.00, 10.00), a=A, v=V, r=0.00150)" in lignes
     assert "  movej(pt(100.00, 100.00, 55.00), a=1.0, v=0.3)" in lignes     # approche
+    assert lignes.index("  def bloc_1():") < lignes.index("  movej(pt(100.00, 100.00, 55.00), a=1.0, v=0.3)") \
+        < lignes.index("  bloc_1()") < lignes.index("  extrusion_off()")
+    # les valeurs lues dans les blocs sont déclarées pour tout le programme
+    for nom in ("palette", "A", "V", "VA"):
+        assert any(l.startswith("  global %s = " % nom) for l in lignes), nom
     assert lignes[-1] == "trame_beton()"
     # autant de « def » que de « end »
     assert sum(l.strip().startswith("def ") for l in lignes) == sum(l.strip() == "end" for l in lignes)
@@ -141,7 +147,7 @@ def test_vitesse_du_robot_reglable():
     lent = json.loads(app.calculer(json.dumps({"vitesse": 36}), texte, "vagues.svg"))
     assert lent["vitesse"] == 36
     script = json.loads(app.exporter("script"))["texte"]
-    assert "  V = 0.0360  # vitesse d'impression (m/s)" in script.splitlines()
+    assert "  global V = 0.0360  # vitesse d'impression (m/s)" in script.splitlines()
     rapide = json.loads(app.calculer(json.dumps({"vitesse": 72}), texte, "vagues.svg"))
     assert lent["duree"] == pytest.approx(2 * rapide["duree"], abs=1)
     # l'animation du robot suit la vitesse choisie ; en plus : un arrêt de 3 s après la ligne de
@@ -153,6 +159,62 @@ def test_vitesse_du_robot_reglable():
     verticales = sum(math.dist(a, b) for a, b in zip(points[1:-2], points[2:-1]) if math.dist(a[:2], b[:2]) < 0.01)
     en_plus = 2 * app.ATTENTE_ANIMATION + verticales * (1 / va - 1 / 72)
     assert temps[-2] - temps[1] == pytest.approx(rapide["longueur"] / 72 + en_plus, rel=0.02)
+
+
+def ordre_d_execution(texte):
+    """Lignes de mouvement du programme dans l'ordre où le robot les exécute : l'approche, puis
+    chaque bloc dans l'ordre de ses appels, puis le dégagement."""
+    lignes = texte.splitlines()
+    blocs, bloc = {}, None
+    for l in lignes:
+        if l.startswith("  def bloc_"):
+            bloc = l.strip()[4:-1]
+            blocs[bloc] = []
+        elif l == "  end":
+            bloc = None
+        elif bloc:
+            blocs[bloc].append(l.strip())
+    ordre = []
+    for l in lignes:
+        if l.startswith("  bloc_") and l.strip() in blocs:
+            ordre += blocs[l.strip()]
+        elif l.startswith("  move"):
+            ordre.append(l.strip())
+    return [l for l in ordre if l.startswith("move")]
+
+
+def test_programme_en_blocs_de_500_lignes():
+    # 1 300 points : trois blocs, appelés dans l'ordre, sans rien perdre ni répéter
+    path = [(10 + k, 100 + 20 * (k % 2), 0) for k in range(1300)]
+    texte = urscript.generer(path, repere_palette(*SIMU), REGLAGES)
+    lignes = texte.splitlines()
+    definitions = [l for l in lignes if l.startswith("  def bloc_")]
+    assert definitions == ["  def bloc_1():", "  def bloc_2():", "  def bloc_3():"]
+    appels = [l for l in lignes if l.startswith("  bloc_")]
+    assert appels == ["  bloc_1()", "  bloc_2()", "  bloc_3()"]
+    debut = lignes.index("  def bloc_1():")
+    tailles = []
+    for k in range(3):
+        i = lignes.index("  def bloc_%d():" % (k + 1))
+        tailles.append(lignes.index("  end", i) - i - 1)
+    assert max(tailles) <= urscript.LIGNES_PAR_BLOC and sum(tailles) == 1299
+    assert debut > lignes.index("  end", lignes.index("  def pt(x, y, z):"))   # après pt()
+    mouvements = ordre_d_execution(texte)
+    assert mouvements[0].startswith("movej(pt(10.00, 100.00, 55.00)")
+    attendus = ["pt(%.2f, %.2f, 5.00)" % (p[0], p[1]) for p in path]
+    assert [m[m.index("pt("):m.index(")") + 1] for m in mouvements[1:-1]] == attendus
+    # autant de « def » et de « thread » que de « end » (sans pause : pas de boucle)
+    assert sum(l.strip().startswith(("def ", "thread ")) for l in lignes) == sum(l.strip() == "end" for l in lignes)
+
+
+def test_pas_de_mouvement_inutile():
+    # au départ et à la fin, la buse est déjà au point d'attente : aucun mouvement de longueur nulle
+    # (le robot s'y arrêterait pour rien)
+    texte = (DESSINS / "vagues.svg").read_text()
+    json.loads(app.calculer("{}", texte, "vagues.svg"))
+    mouvements = ordre_d_execution(json.loads(app.exporter("script"))["texte"])
+    cibles = [m[m.index("pt("):m.index(")") + 1] for m in mouvements]
+    assert all(a != b for a, b in zip(cibles, cibles[1:]))
 
 
 def test_programme_avec_pauses():

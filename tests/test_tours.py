@@ -139,7 +139,7 @@ def test_programme_du_robot_avec_une_tour():
     assert lignes[i_boucle + 3] == \
         "movep(pt(300.00 + 50.00 * cos(angle_tour), 0.00 + 50.00 * sin(angle_tour), z_tour), a=A, v=V, r=0.002)"
     # elle remonte au-dessus de la tour, attend « Continuer » au-dessus de son centre
-    assert lignes[i_boucle + 5] == "haut_tour = z_tour + 50.00"
+    assert lignes[i_boucle + 5] == "global haut_tour = z_tour + 50.00"   # lue dans les blocs suivants
     i_attente = lignes.index("while not continuer:")
     assert lignes[i_attente - 1] == "movel(pt(300.00, 0.00, haut_tour), a=A, v=V)"
     assert lignes[i_attente + 1:i_attente + 4] == ["sync()", "end", "join fil"]
