@@ -6,6 +6,10 @@ Principes (CDC §9) :
 - mouvements linéaires raccordés (movep) à vitesse constante ; on ne redécoupe PAS le chemin
   à pas constant (les sommets des bosses sont gardés), on ajoute seulement des points dans
   les segments trop longs ;
+- structure reprise du programme d'Établi (UR5e : 85 000 movep, fluide et fidèle à la courbe) :
+  les mouvements sont rangés dans des blocs (fonctions bloc_1, bloc_2…) de 500 lignes au plus,
+  appelés l'un après l'autre ; les valeurs utilisées dans les blocs (palette, A, V, VA,
+  haut_tour) sont déclarées « global » pour y être lisibles ;
 - approche au-dessus du premier point, descente, extrusion, impression, arrêt, dégagement ;
 - pauses : le robot s'arrête au point d'attente (à côté du dessin) et attend que quelqu'un
   appuie sur « Continuer » sur la tablette. L'extrusion est continue : le programme ne coupe pas
@@ -29,6 +33,8 @@ from trame.robot.calibration import pose_ur, vecteur_rotation
 ECART_MIN = 0.05
 # Un arrondi ne prend jamais plus que cette part du segment voisin le plus court.
 PART_ARRONDI = 0.45
+# Lignes au plus par bloc du programme (comme le programme d'Établi, fluide sur un UR5e).
+LIGNES_PAR_BLOC = 500
 
 
 def ascii(texte):
@@ -171,9 +177,9 @@ def lignes_de_tour(numero, message, tour, attente, hauteur_buse, levee):
         "    z_tour = z_tour + %s" % nombre(tour["pas"] / TOUR_SEGMENTS, 5),
         "    movep(pt(%s, z_tour), a=A, v=V, r=0.002)" % bord,
         "  end",
-        "  haut_tour = z_tour + %s" % nombre(levee, 2),
+        "  global haut_tour = z_tour + %s" % nombre(levee, 2),
         "  if haut_tour < %s:" % nombre(za, 2),
-        "    haut_tour = %s" % nombre(za, 2),
+        "    global haut_tour = %s" % nombre(za, 2),
         "  end",
         "  movel(pt(%s, haut_tour), a=A, v=VA)" % bord,
         "  movel(pt(%.2f, %.2f, haut_tour), a=A, v=V)" % (cx, cy),
@@ -183,6 +189,20 @@ def lignes_de_tour(numero, message, tour, attente, hauteur_buse, levee):
         "  join fil",
         '  textmsg("trame-beton : reprise")',
     ]
+
+
+def en_blocs(instructions, taille=LIGNES_PAR_BLOC):
+    """Range les instructions (chacune : une liste de lignes) en blocs d'au plus 'taille' lignes,
+    dans l'ordre ; une instruction n'est jamais coupée (une pause et sa tour restent ensemble)."""
+    blocs, courant = [], []
+    for instruction in instructions:
+        if courant and len(courant) + len(instruction) > taille:
+            blocs.append(courant)
+            courant = []
+        courant = courant + instruction
+    if courant:
+        blocs.append(courant)
+    return blocs
 
 
 def generer(path, repere, reglages, entete=(), simulation=False, pauses=(), tours=None):
@@ -238,11 +258,12 @@ def generer(path, repere, reglages, entete=(), simulation=False, pauses=(), tour
                "def trame_beton():",
                "  set_tcp(%s)" % pose(tcp),
                "  set_payload(%s, [%s])" % (nombre(outil["masse_kg"], 3), ", ".join(nombre(c) for c in cog)),
+               "  # valeurs lues dans tout le programme, blocs compris (global)",
                "  # repere de la palette : origine au coin (0, 0), x le long du grand cote",
-               "  palette = %s" % pose(pose_ur(repere)),
-               "  A = %s  # acceleration (m/s2)" % nombre(a, 4),
-               "  V = %s  # vitesse d'impression (m/s)" % nombre(v, 4),
-               "  VA = %s  # vitesse d'approche et de degagement (m/s)" % nombre(v_app, 4),
+               "  global palette = %s" % pose(pose_ur(repere)),
+               "  global A = %s  # acceleration (m/s2)" % nombre(a, 4),
+               "  global V = %s  # vitesse d'impression (m/s)" % nombre(v, 4),
+               "  global VA = %s  # vitesse d'approche et de degagement (m/s)" % nombre(v_app, 4),
                "  # point de la palette en mm -> pose du robot, buse verticale vers le bas",
                "  def pt(x, y, z):",
                "    return pose_trans(palette, p[x / 1000.0, y / 1000.0, z / 1000.0, %s, %s, %s])"
@@ -251,19 +272,13 @@ def generer(path, repere, reglages, entete=(), simulation=False, pauses=(), tour
     lignes += fonctions_extrusion(extrusion)
     if any(i in tours for i in coupes):
         lignes += fil_continuer()
-    if simulation:
-        lignes.append('  popup("Calibration de SIMULATION : ne pas lancer sur le vrai robot.", '
-                      'title="trame-beton", warning=True, blocking=True)')
+        lignes.append("  global haut_tour = 0.0  # hauteur de la buse au-dessus de la derniere tour (mm)")
 
     def p_txt(p, dz=0.0, z=None):
         return "pt(%.2f, %.2f, %s)" % (p[0], p[1], z or "%.2f" % (p[2] + dz))
 
-    premier, dernier = points[0], points[-1]
-    lignes += ['  textmsg("trame-beton : approche")',
-               "  movej(%s, a=1.0, v=0.3)" % p_txt(premier, h),
-               "  movel(%s, a=A, v=VA)" % p_txt(premier),
-               "  extrusion_on()",
-               '  textmsg("trame-beton : impression")']
+    # le parcours, instruction par instruction (un mouvement, ou une pause avec sa tour)
+    instructions = []
     apres_tour = False      # le morceau commence au-dessus d'une tour
     for numero, morceau in enumerate(morceaux):
         rayons = rayons_arrondi(morceau, imp["rayon_raccord"])
@@ -272,18 +287,36 @@ def generer(path, repere, reglages, entete=(), simulation=False, pauses=(), tour
             # montée et descente des pauses : à la vitesse d'approche
             vitesse = "VA" if math.dist(avant[:2], p[:2]) < 0.01 else "V"
             leve = leve and p[2] >= attentes[numero - 1] - 0.01
-            lignes.append("  movep(%s, a=A, v=%s, r=%s)"
-                          % (p_txt(p, z="haut_tour" if leve else None), vitesse, nombre(r / 1000, 5)))
-        lignes.append("  movel(%s, a=A, v=V)" % p_txt(morceau[-1]))
+            instructions.append(["  movep(%s, a=A, v=%s, r=%s)"
+                                 % (p_txt(p, z="haut_tour" if leve else None), vitesse, nombre(r / 1000, 5))])
+        # un morceau d'un seul point (départ, fin) : la buse y est déjà, pas de mouvement
+        if len(morceau) > 1:
+            instructions.append(["  movel(%s, a=A, v=V)" % p_txt(morceau[-1])])
         apres_tour = numero < len(messages) and coupes[numero] in tours
         if apres_tour:
-            lignes += lignes_de_tour(numero + 1, messages[numero], tours[coupes[numero]], morceau[-1],
-                                     imp["hauteur_buse"], h)
+            instructions.append(lignes_de_tour(numero + 1, messages[numero], tours[coupes[numero]], morceau[-1],
+                                               imp["hauteur_buse"], h))
         elif numero < len(messages):
-            lignes += ['  textmsg("trame-beton : pause %d")' % (numero + 1),
-                       '  popup(%s, title="trame-beton : pause %d", blocking=True)'
-                       % (texte(messages[numero]), numero + 1),
-                       '  textmsg("trame-beton : reprise")']
+            instructions.append(['  textmsg("trame-beton : pause %d")' % (numero + 1),
+                                 '  popup(%s, title="trame-beton : pause %d", blocking=True)'
+                                 % (texte(messages[numero]), numero + 1),
+                                 '  textmsg("trame-beton : reprise")'])
+    blocs = en_blocs(instructions)
+    lignes.append("  # le parcours en %d bloc(s) de %d lignes au plus, appeles l'un apres l'autre"
+                  % (len(blocs), LIGNES_PAR_BLOC))
+    for k, bloc in enumerate(blocs, 1):
+        lignes += ["  def bloc_%d():" % k] + ["  " + l for l in bloc] + ["  end"]
+
+    premier, dernier = points[0], points[-1]
+    if simulation:
+        lignes.append('  popup("Calibration de SIMULATION : ne pas lancer sur le vrai robot.", '
+                      'title="trame-beton", warning=True, blocking=True)')
+    lignes += ['  textmsg("trame-beton : approche")',
+               "  movej(%s, a=1.0, v=0.3)" % p_txt(premier, h),
+               "  movel(%s, a=A, v=VA)" % p_txt(premier),
+               "  extrusion_on()",
+               '  textmsg("trame-beton : impression")']
+    lignes += ["  bloc_%d()" % k for k in range(1, len(blocs) + 1)]
     lignes += ["  extrusion_off()",
                "  movel(%s, a=A, v=VA)" % p_txt(dernier, h),
                '  textmsg("trame-beton : fini")',

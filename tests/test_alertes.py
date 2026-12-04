@@ -153,3 +153,51 @@ def test_attente_loin_du_bord_de_la_portee():
         point = Point(bout["point"][:2])
         assert zone.contains(point) and zone.boundary.distance(point) >= 49
     assert all(a["statut"] == "ok" for a in json.loads(app.robot())["alertes"])
+
+
+# --- vitesse dans les virages ------------------------------------------------------------------
+
+
+def test_vitesse_possible_dans_un_virage():
+    # virage à angle droit, raccord de 1,5 mm : la buse tourne sur un arc de 1,5 mm de rayon ;
+    # à 1 200 mm/s², elle y passe à racine(1200 × 1,5) mm/s au plus
+    v = alertes.vitesse_possible((0, 0, 0), (100, 0, 0), (100, 100, 0), 1.5, 1200)
+    assert v == pytest.approx(math.sqrt(1200 * 1.5))
+    assert alertes.vitesse_possible((0, 0, 0), (100, 0, 0), (200, 0, 0), 1.5, 1200) == math.inf
+    # béton déposé en plus : (v - vv)² / a mm de cordon
+    assert alertes.surplus(72, 42, 1200) == pytest.approx(30 ** 2 / 1200)
+    assert alertes.surplus(72, 80, 1200) == 0
+
+
+def test_virage_serre_signale():
+    # une épingle au milieu d'une ligne droite : le robot doit presque s'arrêter
+    points = [(0, 0, 0), (100, 0, 0), (200, 0, 0), (100, 5, 0), (0, 5, 0)]
+    a = alertes.ralentissements(points, [True] * 5, 72, 1200, 1.5, 10)
+    assert a["statut"] == "alerte" and a["indices"] == [2]
+    # demi-tour de 177° : arc de 1,5 / tan(88,6°) mm de rayon
+    angle = math.pi - math.atan2(5, 100)
+    attendu = round(math.sqrt(1200 * 1.5 / math.tan(angle / 2)))
+    assert a["points"] == [(200, 0)] and "jusqu'à %d mm/s au lieu de 72" % attendu in a["message"]
+    # plus lentement, le même virage ajoute moins de béton : plus d'alerte
+    assert alertes.ralentissements(points, [True] * 5, 12, 1200, 1.5, 10)["statut"] == "ok"
+
+
+def test_courbes_douces_trajets_leves_et_montees_ignores():
+    # un cercle de 100 mm de rayon, un point tous les 5° : la buse garde sa vitesse
+    cercle = [(100 * math.cos(math.radians(a)), 100 * math.sin(math.radians(a)), 0) for a in range(0, 360, 5)]
+    assert alertes.ralentissements(cercle, [True] * len(cercle), 72, 1200, 1.5, 10)["statut"] == "ok"
+    # la même épingle, buse levée : pas de béton, pas d'alerte
+    points = [(0, 0, 50), (100, 0, 50), (200, 0, 50), (100, 5, 50), (0, 5, 50)]
+    assert alertes.ralentissements(points, [False] * 5, 72, 1200, 1.5, 10)["statut"] == "ok"
+    # montée et descente d'une pause (verticales) : le robot y va exprès plus lentement
+    points = [(0, 0, 0), (100, 0, 0), (100, 0, 50), (100, 100, 50), (100, 100, 0), (0, 100, 0)]
+    assert alertes.ralentissements(points, [True] * 6, 72, 1200, 1.5, 10)["statut"] == "ok"
+
+
+def test_vitesse_dans_les_virages_dans_l_apercu():
+    texte = (RACINE / "dessins" / "spirales.dxf").read_text()
+    for vitesse, statut in ((72, "ok"), (150, "alerte")):
+        app.calculer(json.dumps({"vitesse": vitesse}), texte, "spirales.dxf")
+        bras = json.loads(app.robot())
+        a = next(a for a in bras["alertes"] if a["titre"] == "Vitesse constante dans les virages")
+        assert a["statut"] == statut, vitesse

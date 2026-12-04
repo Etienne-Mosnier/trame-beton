@@ -7,6 +7,8 @@ au tour du dessin (à 5 cm de son cordon, 2 cm s'il n'y a pas la place) et vers 
 loin que la place le permet (95 mm au plus) ; il avance de 30 mm à chaque trait. Là où il n'y a
 pas la place de zigzaguer, le cordon suit simplement le dessin. La seule contrainte : 1 m de
 cordon. Il finit au plus près du début du dessin (la buse y va ensuite).
+Ses pointes sont arrondies (rayon de 6 mm) : la buse y tourne sans ralentir, et le cordon garde
+la même épaisseur partout, ce qui compte pour régler le débit.
 """
 
 import math
@@ -21,6 +23,12 @@ BANDE_MIN = 10.0           # mm : en dessous, pas de zigzag à cet endroit (le c
 PAS_BANDE = 5.0            # mm : la largeur des traits est réduite de 5 en 5 mm pour tenir
 AVANCE = 30.0              # mm : chaque trait avance de 30 mm le long du dessin
 ECARTS = (50.0, 20.0)      # mm entre le cordon du zigzag et celui du dessin : 50, sinon 20
+RAYON_POINTES = 6.0        # mm : à 72 mm/s, tourner sur 6 mm de rayon demande 0,9 m/s² (le robot : 1,2)
+PAS_ARC = 15.0             # degrés entre deux points d'une pointe arrondie
+PART_ARRONDI = 0.45        # un arrondi ne prend jamais plus de 45 % d'un trait voisin
+FIN_EQUIVALENTE = 60.0     # mm : deux zigzags qui finissent à moins de 60 mm près aussi près du début du
+                           # dessin se valent ; on garde celui qui commence le plus loin du bord du cadre
+                           # (la buse attend là au départ, à côté du zigzag : il lui faut de la place)
 
 
 def normale(enveloppe, p):
@@ -60,6 +68,36 @@ def zigzag_le_long(guide, enveloppe, zone):
             bande -= PAS_BANDE
         points += [dehors, sur_guide[k + 1]]
     return points
+
+
+def arrondir_pointes(points, rayon=RAYON_POINTES):
+    """Chaque pointe remplacée par un arc de cercle de 'rayon' mm, tangent aux deux traits (plus
+    petit si les traits sont courts : l'arc n'en prend jamais plus de PART_ARRONDI). Renvoie les
+    nouveaux points."""
+    sortie = [points[0]]
+    for a, p, b in zip(points, points[1:], points[2:]):
+        lu, lw = math.dist(a, p), math.dist(p, b)
+        if lu < 1e-9 or lw < 1e-9:
+            continue
+        u = ((p[0] - a[0]) / lu, (p[1] - a[1]) / lu)
+        w = ((b[0] - p[0]) / lw, (b[1] - p[1]) / lw)
+        # angle dont tourne le trajet (positif : vers la gauche)
+        virage = math.atan2(u[0] * w[1] - u[1] * w[0], u[0] * w[0] + u[1] * w[1])
+        if abs(virage) < math.radians(1):
+            sortie.append(p)
+            continue
+        recul = min(rayon * math.tan(abs(virage) / 2), PART_ARRONDI * min(lu, lw))
+        r = recul / math.tan(abs(virage) / 2)
+        debut = (p[0] - u[0] * recul, p[1] - u[1] * recul)
+        sens = 1 if virage > 0 else -1
+        centre = (debut[0] - sens * u[1] * r, debut[1] + sens * u[0] * r)
+        depart = math.atan2(debut[1] - centre[1], debut[0] - centre[0])
+        n = max(1, math.ceil(abs(math.degrees(virage)) / PAS_ARC))
+        for k in range(n + 1):
+            angle = depart + virage * k / n
+            sortie.append((centre[0] + r * math.cos(angle), centre[1] + r * math.sin(angle)))
+    sortie.append(points[-1])
+    return sortie
 
 
 def guides(enveloppe, zone, ecart, largeur, cible):
@@ -115,11 +153,13 @@ def placer_zigzag(cible, enveloppe, cadre, largeur, marge, longueur=LONGUEUR):
         return None
     shapely.prepare(zone)
     for ecart in ECARTS:
-        meilleur = None
+        essais = []
         for guide in guides(enveloppe, zone, ecart, largeur, cible):
-            essai = fenetre(zigzag_le_long(guide, enveloppe, zone), longueur, cible)
-            if essai and (meilleur is None or essai[0] < meilleur[0]):
-                meilleur = essai
-        if meilleur:
-            return meilleur[1]
+            essai = fenetre(arrondir_pointes(zigzag_le_long(guide, enveloppe, zone)), longueur, cible)
+            if essai:
+                essais.append(essai)
+        if essais:
+            plus_pres = min(d for d, _ in essais)
+            bons = [points for d, points in essais if d <= plus_pres + FIN_EQUIVALENTE]
+            return max(bons, key=lambda points: cadre.boundary.distance(Point(points[0])))
     return None

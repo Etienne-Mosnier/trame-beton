@@ -1,5 +1,6 @@
-"""Alertes robot le long du chemin : portée, limites des articulations, singularités et
-collisions simplifiées du bras et de la buse avec la palette et le socle.
+"""Alertes robot le long du chemin : portée, limites des articulations, singularités,
+collisions simplifiées du bras et de la buse avec la palette et le socle, et virages où la buse
+doit ralentir.
 
 Chaque alerte suit le format de trame/controles.py (titre, statut, message, points), avec en
 plus « indices » : les numéros des points du programme concernés (pour l'animation).
@@ -11,6 +12,7 @@ import math
 import numpy as np
 
 from trame.robot.cinematique import LIMITES, dh
+from trame.robot.urscript import PART_ARRONDI
 
 # Seuils (degrés ou mètres)
 MARGE_LIMITE = 10.0        # alerte quand une articulation est à moins de 10° de sa limite
@@ -20,6 +22,7 @@ MARGE_EPAULE = 0.05        # poignet à moins de 5 cm de l'axe de l'épaule (au-
 RAYON_SOCLE = 0.10         # socle du robot : cylindre de 10 cm de rayon
 HAUT_SOCLE = 0.18          # jusqu'à l'épaule (m)
 MARGE_PALETTE = 0.002      # m au-dessus de la bâche
+SURPLUS_MAX = 0.25         # alerte quand un virage ajoute plus d'un quart de largeur de cordon de béton
 
 # Morceaux du bras : (nom, articulation de départ, d'arrivée, décalage le long de l'axe, rayon)
 # Les points sont les origines des repères DH ; le décalage place le tube sur le vrai bras.
@@ -84,6 +87,58 @@ def alerte(titre, indices, message_ok, message, points_du_chemin, statut="alerte
         return {"titre": titre, "statut": "ok", "message": message_ok, "points": [], "indices": []}
     return {"titre": titre, "statut": statut, "message": message % len(indices),
             "points": [points_du_chemin[k][:2] for k in indices][:300], "indices": indices}
+
+
+def vitesse_possible(avant, point, apres, rayon, acceleration):
+    """Vitesse la plus haute (mm/s) que la buse peut garder dans le raccord d'un point. Elle y
+    suit un petit arc : à la vitesse v sur un arc de rayon ρ, il faut une accélération v² / ρ.
+    Un raccord de rayon r (la buse quitte la ligne droite à r du point) qui tourne d'un angle θ
+    suit un arc de rayon ρ = r / tan(θ / 2). Estimation : URSim fait foi.
+    rayon : rayon du raccord (mm) ; acceleration : celle du programme (mm/s²)."""
+    u = [point[i] - avant[i] for i in range(3)]
+    w = [apres[i] - point[i] for i in range(3)]
+    cos = sum(u[i] * w[i] for i in range(3)) / (math.hypot(*u) * math.hypot(*w))
+    angle = math.acos(max(-1.0, min(1.0, cos)))
+    if angle < 1e-6:
+        return math.inf
+    if rayon <= 0:
+        return 0.0
+    return math.sqrt(acceleration * rayon / math.tan(angle / 2))
+
+
+def surplus(vitesse, vitesse_virage, acceleration):
+    """Béton déposé en plus quand la buse ralentit de 'vitesse' à 'vitesse_virage' pour un virage
+    puis réaccélère (mm de cordon) : la pompe débite toujours pareil, la buse perd (v - vv)² / (a v)
+    secondes, soit (v - vv)² / a mm de cordon."""
+    if vitesse_virage >= vitesse:
+        return 0.0
+    return (vitesse - vitesse_virage) ** 2 / acceleration
+
+
+def ralentissements(points, imprime, vitesse, acceleration, rayon_raccord, largeur_cordon):
+    """Alerte : les virages où la buse ralentit assez pour déposer plus de SURPLUS_MAX × la
+    largeur du cordon de béton en plus (la pompe débite toujours pareil : le cordon y est plus
+    épais). Les petits ralentissements (bosses) ne comptent pas.
+    points   : points du programme (mm) ; imprime[k] : vrai si la buse pose du béton au point k
+               (pas les trajets buse levée) ; les montées et descentes ne comptent pas
+    rayon_raccord : rayon des raccords (mm), réduit à PART_ARRONDI du segment voisin le plus
+               court, comme dans le programme ; acceleration en mm/s²."""
+    lents, plus_lent = [], vitesse
+    for k in range(1, len(points) - 1):
+        avant, p, apres = points[k - 1], points[k], points[k + 1]
+        if not imprime[k] or math.dist(avant[:2], p[:2]) < 0.01 or math.dist(p[:2], apres[:2]) < 0.01:
+            continue
+        r = min(rayon_raccord, PART_ARRONDI * min(math.dist(avant, p), math.dist(p, apres)))
+        v = vitesse_possible(avant, p, apres, r, acceleration)
+        if surplus(vitesse, v, acceleration) > SURPLUS_MAX * largeur_cordon:
+            lents.append(k)
+            plus_lent = min(plus_lent, v)
+    return alerte("Vitesse constante dans les virages", lents,
+                  "La buse garde sa vitesse dans les virages : le cordon a partout la même épaisseur.",
+                  "%%d virage(s) où le robot doit ralentir (jusqu'à %d mm/s au lieu de %g) : la pompe "
+                  "débite toujours pareil, le cordon y sera plus épais (points rouges). Baisser la vitesse "
+                  "d'impression, ou adoucir ces virages dans le dessin." % (round(plus_lent), vitesse),
+                  points)
 
 
 def analyser(angles, hors_portee, points, tcp, vers_palette, palette):
