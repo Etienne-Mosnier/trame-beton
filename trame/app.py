@@ -691,6 +691,11 @@ def robot():
             courant = serie_de.get((round(p[0], 2), round(p[1], 2)), courant)
         series.append(courant)
 
+    # virages où la buse doit ralentir (le cordon y serait plus épais)
+    liste_alertes.append(alertes.ralentissements(tous, [s != -1 for s in series], imp["vitesse"],
+                                                 imp["acceleration"], imp["rayon_raccord"],
+                                                 d.get("largeur", BETON["largeur_cordon"])))
+
     # position du robot vue depuis la palette (inverse du repère de la palette)
     base = vers_palette[:3, 3]
     return json.dumps({
