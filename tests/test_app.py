@@ -79,7 +79,8 @@ def test_calculer_dessin():
         assert 0 < bout["point"][0] < 1200 and 0 < bout["point"][1] < 800
     for format_fichier in ("dxf", "svg", "script"):
         e = json.loads(app.exporter(format_fichier))
-        assert "erreur" not in e and e["nom"] == "trame_vagues." + format_fichier
+        version = "_" + app.version_du_programme(e["texte"]) if format_fichier == "script" else ""
+        assert "erreur" not in e and e["nom"] == "trame_vagues%s.%s" % (version, format_fichier)
     assert "Dessin : vagues.svg" in json.loads(app.exporter("script"))["texte"]
 
 
@@ -118,9 +119,9 @@ def test_calculer_avec_pause():
     assert {"DEPLACEMENTS", "PAUSES"} <= {c.dxf.name for c in doc.layers}
     # le programme du robot s'arrête au point d'attente et attend « Continuer »
     script = json.loads(app.exporter("script"))["texte"]
-    # avertissement de simulation, départ (démarrer la pompe), ligne de réglage du débit, la pause,
-    # fin (couper la pompe)
-    assert script.count("blocking=True") == 5
+    # zéro pris loin du coin prévu par l'aperçu, buse penchée, départ (démarrer la pompe), ligne
+    # de réglage du débit, la pause, fin (couper la pompe)
+    assert script.count("blocking=True") == 6
     assert "Pause 1, apres le calque 'A vagues' (couche 1)" in script
     assert "Demarrer la pompe" in script and "Couper la pompe" in script
     assert "Ligne de reglage du debit finie" in script
@@ -151,7 +152,7 @@ def test_plusieurs_fichiers():
         max(p[2] for serie in seul["waves"] for w in serie for p in w)
     json.loads(app.calculer("{}", json.dumps(fichiers)))
     e = json.loads(app.exporter("script"))
-    assert e["nom"] == "trame_a_vagues+b_lignes.script" and "Dessin : a_vagues.svg, b_lignes.svg" in e["texte"]
+    assert e["nom"] == "trame_a_vagues_b_lignes_%s.script" % app.version_du_programme(e["texte"]) and "Dessin : a_vagues.svg, b_lignes.svg" in e["texte"]
 
 
 def test_bilan_de_plusieurs_fichiers(tmp_path):

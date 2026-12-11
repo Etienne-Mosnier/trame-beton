@@ -11,7 +11,7 @@ import math
 
 import numpy as np
 
-from trame.robot.cinematique import LIMITES, dh
+from trame.robot.cinematique import D, DECALAGES, LIMITES, dh
 from trame.robot.urscript import PART_ARRONDI
 
 # Seuils (degrés ou mètres)
@@ -24,14 +24,15 @@ HAUT_SOCLE = 0.18          # jusqu'à l'épaule (m)
 MARGE_PALETTE = 0.002      # m au-dessus de la bâche
 SURPLUS_MAX = 0.25         # alerte quand un virage ajoute plus d'un quart de largeur de cordon de béton
 
-# Morceaux du bras : (nom, articulation de départ, d'arrivée, décalage le long de l'axe, rayon)
-# Les points sont les origines des repères DH ; le décalage place le tube sur le vrai bras.
+# Morceaux du bras : (nom, articulation de départ, d'arrivée, rayon)
+# Les points sont les origines des repères DH ; le bras et l'avant-bras sont décalés le long de
+# l'axe de l'articulation (DECALAGES du modèle, cinematique.py) pour tomber sur le vrai bras.
 TUBES = [
-    ("bras", 1, 2, 0.176, 0.075),
-    ("avant-bras", 2, 3, 0.04, 0.06),
-    ("poignet", 3, 4, 0.0, 0.05),
-    ("poignet", 4, 5, 0.0, 0.05),
-    ("poignet", 5, 6, 0.0, 0.045),
+    ("bras", 1, 2, 0.075),
+    ("avant-bras", 2, 3, 0.06),
+    ("poignet", 3, 4, 0.05),
+    ("poignet", 4, 5, 0.05),
+    ("poignet", 5, 6, 0.045),
 ]
 NOMS_ARTICULATIONS = ["base", "épaule", "coude", "poignet 1", "poignet 2", "poignet 3"]
 
@@ -49,7 +50,8 @@ def tubes(q, tcp, T=None):
     La pointe de la buse n'en fait pas partie : elle touche le cordon par construction."""
     T = T or reperes(q)
     sortie = []
-    for nom, i, j, decalage, rayon in TUBES:
+    for nom, i, j, rayon in TUBES:
+        decalage = DECALAGES.get(nom, 0.0)
         axe = T[i][:3, 2] if i < 6 else np.zeros(3)
         a = T[i][:3, 3] + axe * decalage
         b = T[j][:3, 3] + axe * decalage
@@ -150,7 +152,7 @@ def analyser(angles, hors_portee, points, tcp, vers_palette, palette):
     tcp         : matrice 4×4 de la buse dans le repère de la bride
     """
     limites, sauts, poignet, coude, epaule, touches = [], [], [], [], [], {}
-    d4 = 0.17415
+    d4 = D[3]
     for k, q in enumerate(angles):
         if k in hors_portee:
             continue
@@ -164,7 +166,7 @@ def analyser(angles, hors_portee, points, tcp, vers_palette, palette):
             coude.append(k)
         # épaule : le centre du poignet s'approche de l'axe de la base
         T = reperes(q)
-        p05 = (T[6] @ np.array([0, 0, -0.11655, 1.0]))[:2]
+        p05 = (T[6] @ np.array([0, 0, -D[5], 1.0]))[:2]
         if math.hypot(*p05) < d4 + MARGE_EPAULE:
             epaule.append(k)
         for t in collisions(q, tcp, vers_palette, palette, T):

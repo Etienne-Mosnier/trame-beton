@@ -57,7 +57,7 @@ if (!sp.texte.includes("thread attendre_continuer():")) throw new Error("Program
 
 // exports DXF, SVG et programme du robot du dernier calcul (sans pause)
 JSON.parse(app.calculer(JSON.stringify({ calques: ["3 vagues", "1 spirale", "2 boucles"] }), texte, "spirales.dxf"));
-for (const format of ["dxf", "svg", "script"]) {
+for (const format of ["dxf", "svg", "script", "urp"]) {
   const e = JSON.parse(app.exporter(format));
   if (e.erreur || e.texte.length < 1000) throw new Error(`Export ${format} raté : ${e.erreur}`);
   console.log(`export ${format} : ${Math.round(e.texte.length / 1024)} Ko`);

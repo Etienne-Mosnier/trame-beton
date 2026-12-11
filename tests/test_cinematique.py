@@ -1,4 +1,5 @@
-"""Cinématique de l'UR10e, vérifiée sur le programme d'origine (8 838 poses)."""
+"""Cinématique du bras (UR10 et UR10e), vérifiée sur le programme d'origine (8 838 poses, calculées
+avec l'UR10e) et sur la position zéro de l'UR10."""
 
 import csv
 import json
@@ -11,10 +12,17 @@ import pytest
 
 from trame import app
 from trame.robot.calibration import vers_robot
+from trame.robot import cinematique
 from trame.robot.cinematique import directe, inverse, matrice_pose, plus_proche, trajectoire
 
 RACINE = pathlib.Path(__file__).resolve().parent.parent
-TCP = matrice_pose([0.1744, 0, 0.02886, 1.2092, 1.2092, 1.2092])
+TCP = matrice_pose([0.1744, 0, 0.02886, 1.2092, 1.2092, 1.2092])     # buse du programme d'origine
+
+
+def tcp_configure():
+    """Buse de config/cellule.toml (celle de l'aperçu et des programmes générés)."""
+    tcp = app.CONFIG["outil"]["tcp"]
+    return matrice_pose([v / 1000 for v in tcp[:3]] + list(tcp[3:]))
 
 
 @pytest.fixture(scope="module")
@@ -25,7 +33,35 @@ def script():
     return angles, [tuple(map(float, r)) for r in lignes]
 
 
-def test_directe_retrouve_le_csv(script):
+@pytest.fixture
+def ur10e():
+    """Longueurs de l'UR10e le temps d'un test, puis celles du modèle de config/cellule.toml."""
+    cinematique.choisir_modele("UR10e")
+    yield
+    cinematique.choisir_modele(app.CONFIG["robot"]["modele"])
+
+
+def test_modele_de_la_config():
+    # le robot de l'atelier : un UR10 (génération CB3, logiciel 3.15)
+    assert app.CONFIG["robot"]["modele"] == "UR10"
+    assert cinematique.D[0] == pytest.approx(0.1273)
+
+
+def test_ur10_a_zero():
+    # tous les angles à 0 : bride à x -1184,3 / y -256,1 / z 11,6 mm (position zéro de l'UR10)
+    cinematique.choisir_modele("UR10")
+    try:
+        assert directe([0.0] * 6)[:3, 3] * 1000 == pytest.approx([-1184.3, -256.141, 11.6], abs=0.01)
+    finally:
+        cinematique.choisir_modele(app.CONFIG["robot"]["modele"])
+
+
+def test_modele_inconnu():
+    with pytest.raises(ValueError):
+        cinematique.choisir_modele("UR5")
+
+
+def test_directe_retrouve_le_csv(script, ur10e):
     angles, positions = script
     assert len(angles) == len(positions) == 8838
     for q, p in zip(angles, positions):
@@ -58,7 +94,7 @@ def test_toutes_les_solutions_sont_justes():
 
 def test_hors_de_portee():
     T = np.eye(4)
-    T[:3, 3] = [2.0, 0.0, 0.2]          # 2 m : l'UR10e atteint 1,3 m
+    T[:3, 3] = [2.0, 0.0, 0.2]          # 2 m : le bras atteint 1,3 m
     assert inverse(T) == []
     assert plus_proche([], [0] * 6) is None
 
@@ -84,5 +120,5 @@ def test_robot_de_l_apercu():
     for k in (1, len(r["points"]) // 2, len(r["points"]) - 2):
         p = r["points"][k]
         voulu = vers_robot(repere, (p[0], p[1], p[2] + hb))
-        buse = (directe(r["angles"][k]) @ TCP)[:3, 3] * 1000
+        buse = (directe(r["angles"][k]) @ tcp_configure())[:3, 3] * 1000
         assert buse == pytest.approx(voulu, abs=0.05)

@@ -1,1 +1,1 @@
-"""Vérification de la portée de l'UR10e sur toute la palette. Étape 12."""
+"""Vérification de la portée du bras (UR10) sur toute la palette. Étape 12."""

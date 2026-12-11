@@ -1,6 +1,6 @@
 # Trame béton
 
-Application web qui prépare l'impression de **trames en béton** par un bras UR10e, sur une
+Application web qui prépare l'impression de **trames en béton** par un bras UR10 (CB3), sur une
 palette EPAL (1200 × 800 mm). Les étudiants importent leur dessin en calques (DXF ou SVG, depuis
 Rhino, AutoCAD, Illustrator ou Inkscape), choisissent l'ordre d'impression et les pauses, vérifient
 que la trame s'imprime, puis exportent le programme du robot ou une maquette pour le WASP 2040.

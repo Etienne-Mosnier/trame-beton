@@ -17,6 +17,8 @@ import shapely
 from shapely.geometry import LineString, Point
 from shapely.ops import linemerge, nearest_points, substring
 
+from trame.moteur.deplacements import MARGE_PAUSE, point_d_attente
+
 LONGUEUR = 1000.0          # mm de cordon
 BANDE_MAX = 95.0           # mm : les traits vont jusqu'à 95 mm vers l'extérieur (traits d'environ 10 cm)
 BANDE_MIN = 10.0           # mm : en dessous, pas de zigzag à cet endroit (le cordon suit le dessin)
@@ -27,8 +29,8 @@ RAYON_POINTES = 6.0        # mm : à 72 mm/s, tourner sur 6 mm de rayon demande 
 PAS_ARC = 15.0             # degrés entre deux points d'une pointe arrondie
 PART_ARRONDI = 0.45        # un arrondi ne prend jamais plus de 45 % d'un trait voisin
 FIN_EQUIVALENTE = 60.0     # mm : deux zigzags qui finissent à moins de 60 mm près aussi près du début du
-                           # dessin se valent ; on garde celui qui commence le plus loin du bord du cadre
-                           # (la buse attend là au départ, à côté du zigzag : il lui faut de la place)
+                           # dessin se valent ; on garde celui dont les deux attentes (le départ, juste
+                           # avant lui, et l'arrêt de réglage, juste après) sont le plus près de lui
 
 
 def normale(enveloppe, p):
@@ -161,5 +163,19 @@ def placer_zigzag(cible, enveloppe, cadre, largeur, marge, longueur=LONGUEUR):
         if essais:
             plus_pres = min(d for d, _ in essais)
             bons = [points for d, points in essais if d <= plus_pres + FIN_EQUIVALENTE]
-            return max(bons, key=lambda points: cadre.boundary.distance(Point(points[0])))
+            return min(bons, key=lambda points: attentes_autour(points, enveloppe, cadre, largeur))
     return None
+
+
+def attentes_autour(points, enveloppe, cadre, largeur):
+    """Distance du début du zigzag au point où la buse attend au départ, plus celle de sa fin au
+    point où elle attend après lui (arrêt de réglage), placés comme le fait le moteur (à côté du
+    dessin et du zigzag) : plus elle est courte, plus ces attentes sont près du zigzag."""
+    autour = enveloppe.union(LineString(points).buffer(1.0))
+    total = 0.0
+    for bout in (points[0], points[-1]):
+        attente = point_d_attente(bout, autour, cadre, None, largeur + MARGE_PAUSE)
+        if attente is None:
+            return math.inf
+        total += math.dist(attente, bout)
+    return total
