@@ -9,8 +9,8 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
-import { preparer, URL_PYODIDE } from "./pyodide_trame.mjs?v=2fd8a9292656";
-import { creerBuse, creerRobot } from "./robot.js?v=2fd8a9292656";
+import { preparer, URL_PYODIDE } from "./pyodide_trame.mjs?v=f41b1d531fa0";
+import { creerBuse, creerRobot } from "./robot.js?v=f41b1d531fa0";
 
 // une couleur par série, dans l'ordre d'impression
 // noir, orange, orange brûlé, orange clair, gris : le rouge est gardé pour les problèmes
