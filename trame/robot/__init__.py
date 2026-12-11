@@ -1,1 +1,1 @@
-"""Tout ce qui concerne le bras UR10e : programme, calibration, cinématique, alertes."""
+"""Tout ce qui concerne le bras UR10 (CB3) : programme, calibration, cinématique, alertes."""

@@ -1,8 +1,9 @@
-"""Cinématique de l'UR10e : directe (angles -> position de la buse) et inverse analytique
-(position -> jusqu'à 8 jeux d'angles), avec un choix de configuration continu d'un point à l'autre.
+"""Cinématique des UR10 (génération CB3, logiciel 3.x) et UR10e (logiciel 5.x) : directe
+(angles -> position de la buse) et inverse analytique (position -> jusqu'à 8 jeux d'angles), avec
+un choix de configuration continu d'un point à l'autre.
 
-Paramètres : ceux de Universal_Robots_ROS2_Description (config/ur10e, licence BSD-3),
-convention DH d'Universal Robots. Unités internes : mètres et radians.
+Paramètres : ceux de Universal_Robots_ROS2_Description (config/ur10 et config/ur10e, licence
+BSD-3), convention DH d'Universal Robots. Unités internes : mètres et radians.
 Ce calcul sert à l'aperçu et aux alertes ; sur le robot, c'est le contrôleur qui calcule
 lui-même les angles (le programme URScript donne des poses cartésiennes).
 """
@@ -11,9 +12,21 @@ import math
 
 import numpy as np
 
-# Paramètres DH de l'UR10e (m, rad)
-D = [0.1807, 0.0, 0.0, 0.17415, 0.11985, 0.11655]
-A = [0.0, -0.6127, -0.57155, 0.0, 0.0, 0.0]
+# Dimensions de chaque modèle (m) : paramètres DH d et a, et décalages des tubes du bras par
+# rapport aux repères DH (épaule -> bras, coude -> avant-bras), pour les collisions
+MODELES = {
+    "UR10": {"d": [0.1273, 0.0, 0.0, 0.163941, 0.1157, 0.0922],
+             "a": [0.0, -0.612, -0.5723, 0.0, 0.0, 0.0],
+             "decalages": {"bras": 0.220941, "avant-bras": 0.049042}},
+    "UR10e": {"d": [0.1807, 0.0, 0.0, 0.17415, 0.11985, 0.11655],
+              "a": [0.0, -0.6127, -0.57155, 0.0, 0.0, 0.0],
+              "decalages": {"bras": 0.176, "avant-bras": 0.04}},
+}
+
+# Modèle utilisé par tous les calculs (choisir_modele : celui de config/cellule.toml)
+D = list(MODELES["UR10"]["d"])
+A = list(MODELES["UR10"]["a"])
+DECALAGES = dict(MODELES["UR10"]["decalages"])
 ALPHA = [math.pi / 2, 0.0, 0.0, math.pi / 2, -math.pi / 2, 0.0]
 
 # Limites des articulations (rad) : ±360°, sauf le coude ±180°
@@ -21,6 +34,15 @@ LIMITES = [2 * math.pi, 2 * math.pi, math.pi, 2 * math.pi, 2 * math.pi, 2 * math
 
 # Position de départ : première pose du programme d'origine (reference/betonrobot.script)
 DEPART = [-0.1235, -1.3916, 2.3905, -0.9989, -0.1235, -1.5708]
+
+
+def choisir_modele(nom):
+    """Le bras utilisé par tous les calculs : "UR10" (CB3, logiciel 3.x) ou "UR10e" (logiciel 5.x)."""
+    if nom not in MODELES:
+        raise ValueError("Modèle de robot inconnu : « %s » (UR10 ou UR10e)." % nom)
+    D[:] = MODELES[nom]["d"]
+    A[:] = MODELES[nom]["a"]
+    DECALAGES.update(MODELES[nom]["decalages"])
 
 
 def dh(i, theta):

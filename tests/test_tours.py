@@ -174,17 +174,18 @@ def test_dans_l_apercu_le_programme_l_animation_et_les_exports():
     assert "la buse construit une tour a cote du dessin (20 cm au plus" in messages[indice]
     script = json.loads(app.exporter("script"))["texte"]
     assert script.count("fil = run attendre_continuer()") == 1
-    # animation : la tour la plus haute (série -3), la buse attend au-dessus, 5 cm plus haut
+    # animation : la tour la plus haute (série -3), la buse attend au-dessus, à la garde en Z
     bras = json.loads(app.robot())
     points, series, temps = bras["points"], bras["series"], bras["temps"]
     spirale = [p for p, s in zip(points, series) if s == -3]
     assert spirale and all(math.dist(p[:2], tour["centre"]) == pytest.approx(TOUR_RAYON, abs=0.02) for p in spirale)
     assert max(p[2] for p in spirale) == pytest.approx(TOUR_HAUTEUR_MAX)
-    dessus = [tour["centre"][0], tour["centre"][1], TOUR_HAUTEUR_MAX + 50]
+    garde = app.CONFIG["impression"]["hauteur_approche"]
+    dessus = [tour["centre"][0], tour["centre"][1], TOUR_HAUTEUR_MAX + garde]
     k = points.index(dessus)
     assert series[k] == -1 and temps[k] - temps[k - 1] >= app.ATTENTE_ANIMATION
     # elle repart à cette hauteur (pas de cordon déposé), jusqu'à la descente
-    assert points[k + 1][2] == TOUR_HAUTEUR_MAX + 50 and series[k + 1] == -1
+    assert points[k + 1][2] == TOUR_HAUTEUR_MAX + garde and series[k + 1] == -1
     # maquette WASP : pas de tour (M0 arrête tout), un arrêt à la pause comme avant
     gcode = json.loads(app.exporter("gcode", json.dumps({"largeur_essai": 1.5})))["texte"]
     assert "M0 Pause 1 : cliquer" in gcode

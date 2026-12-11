@@ -73,7 +73,7 @@
       </div>
       <p class="petit">Vitesse constante de la buse pendant l'impression : le débit de la pompe
         doit y correspondre. La durée, l'animation et le programme du robot la suivent.</p>
-      <p class="petit">Clique sur la palette pour la déplacer (flèches) ou la tourner (anneau).</p>
+      <p class="petit">Cliquer sur la palette pour la déplacer (flèches) ou la tourner (anneau).</p>
       <p id="legende-portee" class="petit"></p>
       <div class="boutons">
         <button id="lecture" type="button">▶ Lecture</button>
@@ -101,19 +101,25 @@
         <button id="export-svg" type="button">SVG (dessus)</button>
       </div>
       <div class="boutons">
-        <button id="export-script" type="button">Programme du robot (URScript)</button>
+        <button id="export-urp" type="button">Programme du robot (.urp)</button>
+        <button id="export-script" type="button">URScript (.script)</button>
       </div>
       <div class="maquette">
         <label>Cordon d'essai <input id="largeur-essai" type="number" min="0.5" max="40" step="0.1" value="1.5"> mm</label>
         <button id="export-gcode" type="button">Maquette G-code</button>
       </div>
       <p id="info-maquette" class="petit"></p>
-      <p class="petit">DXF et SVG pour les ingénieurs : un calque par calque imprimé, les liaisons,
+      <p class="petit">DXF et SVG : un calque par calque imprimé, les liaisons,
         le chemin complet, les pauses et les repères du plateau. Hauteurs réelles, en mm.<br>
-        Programme du robot : à valider dans URSim avant tout passage sur le robot. Il s'arrête au
+        Programme du robot : le .urp, copié à la racine d'une clé USB au format FAT32, s'ouvre sur la
+        tablette avec « Charger le programme », avec l'installation du robot ; le .script est le même
+        programme, seul. À
+        valider dans URSim avant tout passage sur le robot. Avant de le lancer,
+        amener à la main la pointe de la buse sur le coin « zéro » du plateau (marqué sur la vue), au
+        contact : ce point devient le zéro du dessin en x, y et z, comme G92 en G-code. Il s'arrête au
         départ (démarrer la pompe), après la ligne de réglage du débit (1 m en zigzag, imprimée juste
         après le départ, à côté du dessin), à chaque pause et à la fin (couper la pompe), buse à côté
-        du dessin. Pendant chaque pause, la buse monte une tour en spirale avec le béton qui coule
+        du dessin. Il finit en ramenant la buse sur le zéro, au contact. Pendant chaque pause, la buse monte une tour en spirale avec le béton qui coule
         (20 cm au plus), à côté du dessin.<br>
         Maquette G-code (WASP 2040, plateau rond de 200 mm) : toute la trame réduite à l'échelle du
         cordon d'essai. Extrusion par le boîtier : le G-code ne commande que les déplacements et attend

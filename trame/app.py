@@ -10,6 +10,7 @@ Toutes les fonctions renvoient un texte JSON. En cas d'erreur, elles renvoient
 {"erreur": "message en français"} au lieu de planter.
 """
 
+import hashlib
 import json
 import math
 import pathlib
@@ -17,6 +18,7 @@ import re
 import sys
 import tomllib
 import traceback
+import unicodedata
 
 from shapely.geometry import LineString
 
@@ -43,6 +45,8 @@ def lire_config():
 
 
 CONFIG = lire_config()
+# modèle du bras (UR10 de génération CB3, ou UR10e) : longueurs des segments pour le calcul
+cinematique.choisir_modele(CONFIG["robot"]["modele"])
 
 # Valeurs du béton pas encore mesurées (0 dans config/cellule.toml) : valeurs provisoires,
 # signalées dans l'aperçu. hauteur_couche = amp du .ghx.
@@ -267,7 +271,7 @@ def calibration():
     return repere_palette(c["origine"], c["grand_cote"], c["petit_cote"]), simulation
 
 
-PORTEE_MAX = 1300.0   # mm, portée annoncée de l'UR10e
+PORTEE_MAX = 1300.0   # mm, portée annoncée de l'UR10 (comme l'UR10e)
 PIED = 200.0          # mm autour de l'axe du robot : la buse y toucherait le pied du robot
 
 
@@ -339,9 +343,9 @@ def anneau_de_portee(repere):
     zone = unary_union([box(x - pas / 2, y - pas / 2, x + pas / 2, y + pas / 2)
                         for x, y, ok in cases if ok])
     zone = zone.buffer(pas).buffer(-2 * pas).buffer(pas)
-    # La buse est décalée de la bride et garde la même orientation : la zone est un vrai cercle,
-    # dont le centre est décalé par rapport à l'axe du robot. On ajuste ce cercle sur le bord
-    # extérieur, un autre sur le bord intérieur, et on garde un anneau prudent (un peu plus petit).
+    # La buse garde la même orientation : la zone est un vrai cercle (centré sur l'axe du robot
+    # quand la buse est dans l'axe de la bride, décalé quand elle est sur le côté). On ajuste ce
+    # cercle sur le bord extérieur, un autre sur le bord intérieur, et on garde un anneau prudent.
     principale = max(getattr(zone, "geoms", [zone]), key=lambda g: g.area)
     cx, cy, rayon_ext = cercle_ajuste(principale.exterior.coords)
     rayon_ext -= pas / 2
@@ -353,6 +357,9 @@ def anneau_de_portee(repere):
         rayon_int = max(PIED, max(math.dist((cx, cy), c) for c in trous) + pas / 2)
     # un seul cercle intérieur, de même centre, qui englobe aussi le pied du robot
     rayon_int = max(rayon_int, math.hypot(cx, cy) + PIED)
+    # buse dans l'axe : le poignet est au-dessus d'elle ; il reste loin de l'axe de la base
+    # (singularité d'épaule : la base y tournerait brusquement), comme le veut l'alerte « Épaule dégagée »
+    rayon_int = max(rayon_int, 1000 * (cinematique.D[3] + alertes.MARGE_EPAULE))
     _anneaux[cle] = (cx, cy, rayon_ext, rayon_int)
     return _anneaux[cle]
 
@@ -471,7 +478,8 @@ def messages_de_pause(d):
                            % (numero, calque, p["couche"])))
     if r.get("fin"):
         sortie.append((r["fin"]["indice"], "Fin de l'impression : la buse est a cote du dessin. Couper la pompe, "
-                                           "puis appuyer sur Continuer."))
+                                           "puis appuyer sur Continuer : la buse revient ensuite sur le zero "
+                                           "(coin (0, 0) du plateau), au contact."))
     return sortie
 
 
@@ -521,15 +529,18 @@ def programme_robot(d):
     for nom in PROVISOIRES:
         entete.append("PROVISOIRE : %s = %g mm" % (nom, choisis.get(nom, BETON[nom])))
     entete.append("A MESURER : masse de la buse (%g kg declares)" % CONFIG["outil"]["masse_kg"])
+    entete.append("A MESURER : pointe de la buse (TCP) a x %g, y %g, z %g mm de la bride"
+                  % tuple(CONFIG["outil"]["tcp"][:3]))
     if simulation:
-        entete.append("SIMULATION : calibration de simulation (config/cellule.toml, calibration vide)")
+        entete.append("SIMULATION : sens des axes et coin (0, 0) prevu d'apres la disposition de l'apercu "
+                      "(config/cellule.toml) ; le zero est pris a la buse au lancement")
     if repere["defaut_angle"] > 2:
         entete.append("ATTENTION : les cotes releves font %.1f degres d'ecart avec l'equerre"
                       % repere["defaut_angle"])
     if not CONFIG["extrusion"]["active"]:
         entete.append("Extrusion desactivee : la buse suit le chemin sans pomper")
     reglages = {"outil": CONFIG["outil"], "impression": imp, "extrusion": CONFIG["extrusion"]}
-    return urscript.generer(d["resultat"]["path"] or [], repere, reglages, entete, simulation,
+    return urscript.generer(d["resultat"]["path"] or [], repere, reglages, entete,
                             pauses=messages_de_pause(d), tours=tours_de_pause(d))
 
 
@@ -558,7 +569,7 @@ def arrets_maquette(d):
 def maquette(largeur_essai):
     """Rapport et taille de la maquette pour un cordon d'essai donné (texte JSON)."""
     if not _dernier:
-        return json.dumps({"erreur": "Lance d'abord un calcul."})
+        return json.dumps({"erreur": "Lancer d'abord un calcul."})
     try:
         largeur_essai = float(largeur_essai)
         k = gcode.echelle(_dernier["largeur"], largeur_essai)
@@ -578,24 +589,47 @@ def maquette(largeur_essai):
                        "vitesse": m["vitesse"], "duree": round(longueur / m["vitesse"])})
 
 
+def nom_pour_le_robot(nom):
+    """Nom de fichier lisible par la tablette du robot : lettres sans accents, chiffres, _ et -."""
+    nom = unicodedata.normalize("NFKD", nom).encode("ascii", "ignore").decode()
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", nom).strip("_") or "dessin"
+
+
+def version_du_programme(texte):
+    """Version d'un programme du robot : 6 caractères tirés de son contenu, ajoutés à son nom. Elle
+    change dès que le programme change : la tablette ne peut pas reprendre une ancienne version
+    qui porterait le même nom (sur le robot, le .urp et le .script qu'il appelle restaient
+    « test_axes » d'une version à l'autre et l'ancienne était rejouée)."""
+    return hashlib.sha1(texte.encode("utf-8")).hexdigest()[:6]
+
+
 def exporter(format_fichier, options_json="{}"):
-    """Fichier du dernier calcul : DXF, SVG, programme du robot (script) ou G-code.
-    Renvoie {"nom": ..., "texte": ...} ou {"erreur": ...}."""
+    """Fichier du dernier calcul : DXF, SVG, programme du robot (urp : à ouvrir sur la tablette ;
+    script : URScript seul) ou G-code. Renvoie {"nom": ..., "texte": ...} ou {"erreur": ...}."""
     if not _dernier:
-        return json.dumps({"erreur": "Rien à exporter : lance d'abord un calcul."})
+        return json.dumps({"erreur": "Rien à exporter : lancer d'abord un calcul."})
     d = _dernier
     options = json.loads(options_json or "{}")
+    if format_fichier in ("script", "urp"):
+        nom = "trame_" + nom_pour_le_robot(d["nom_export"])
+        version = CONFIG["robot"]["polyscope"]
+        if format_fichier == "urp" and not version.startswith("3."):
+            return json.dumps({"erreur": "Le fichier .urp n'est préparé que pour le logiciel 3.x (robots "
+                                         "CB3) ; utiliser le programme URScript (.script)."})
+        try:
+            texte = programme_robot(d)
+        except ValueError as e:
+            return json.dumps({"erreur": str(e)})
+        nom += "_" + version_du_programme(texte)
+        if format_fichier == "urp":
+            texte = urscript.programme_urp(nom, texte, version)
+        return json.dumps({"nom": "%s.%s" % (nom, format_fichier), "texte": texte})
     if format_fichier == "gcode":
         entete = [d["titre"]]
         essai = float(options.get("largeur_essai", CONFIG["wasp"]["largeur_cordon_essai"]))
         try:
             texte = gcode.generer(d["resultat"]["path"] or [], CONFIG["wasp"], d["largeur"], d["amp"],
                                   essai, d["palette"], entete, arrets_maquette(d))
-        except ValueError as e:
-            return json.dumps({"erreur": str(e)})
-    elif format_fichier == "script":
-        try:
-            texte = programme_robot(d)
         except ValueError as e:
             return json.dumps({"erreur": str(e)})
     elif format_fichier == "dxf":
@@ -607,11 +641,38 @@ def exporter(format_fichier, options_json="{}"):
     return json.dumps({"nom": "trame_%s.%s" % (d["nom_export"], format_fichier), "texte": texte})
 
 
+def bras_au_zero(repere, orientation, tcp_inverse):
+    """Angles du bras quand la pointe de la buse est sur le zéro du dessin, au lancement : la
+    solution la plus proche de la position habituelle du bras (config, [robot] configuration_bras).
+    Le vrai robot garde la position où on l'a amené à la main, et ses mouvements suivants restent
+    dans cette façon de plier le bras (épaule du même côté, coude en haut)."""
+    reference = [math.radians(a) for a in CONFIG["robot"]["configuration_bras"]]
+    T = np.eye(4)
+    T[:3, :3] = orientation
+    T[:3, 3] = [v / 1000 for v in vers_robot(repere, (0.0, 0.0, 0.0))]
+    solutions = cinematique.inverse(T @ tcp_inverse)
+    if not solutions:
+        return reference
+
+    def ecart_de_forme(solution):
+        # forme du bras : les 5 premières articulations ; le dernier poignet ne fait que tourner
+        # la buse sur elle-même (une buse tournée autrement ne doit pas faire changer de forme)
+        return max(abs(math.atan2(math.sin(solution[i] - reference[i]), math.cos(solution[i] - reference[i])))
+                   for i in range(5))
+
+    return cinematique.plus_proche([min(solutions, key=ecart_de_forme)], reference)
+
+
+def modele_robot():
+    """Modèle du bras (config/cellule.toml) : l'aperçu charge ses maillages."""
+    return json.dumps({"modele": CONFIG["robot"]["modele"]})
+
+
 def robot():
     """Mouvement du bras pour le dernier calcul : angles des articulations à chaque point du
     programme (approche et dégagement compris), temps, et position du robot vue de la palette."""
     if not _dernier:
-        return json.dumps({"erreur": "Lance d'abord un calcul."})
+        return json.dumps({"erreur": "Lancer d'abord un calcul."})
     d = _dernier
     repere, simulation = calibration()
     imp = reglages_impression()
@@ -635,7 +696,7 @@ def robot():
         T[:3, :3] = R
         T[:3, 3] = [v / 1000 for v in vers_robot(repere, p)]
         poses.append(T @ tcp_inverse)
-    angles, hors_portee = cinematique.trajectoire(poses)
+    angles, hors_portee = cinematique.trajectoire(poses, bras_au_zero(repere, R, tcp_inverse))
 
     # alertes : repère du robot (mm) -> repère palette
     Rp = np.array([repere["x"], repere["y"], repere["z"]])      # lignes = axes de la palette

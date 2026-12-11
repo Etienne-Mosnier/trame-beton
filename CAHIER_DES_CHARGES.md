@@ -86,10 +86,10 @@ trame-beton/
     robot/
       urscript.py                génération du programme
       calibration.py             repère palette → repère robot
-      atteignabilite.py          vérification de la portée de l'UR10e
-      cinematique.py             directe + inverse analytique UR10e, choix de configuration
+      atteignabilite.py          vérification de la portée du bras
+      cinematique.py             directe + inverse analytique UR10 (CB3) et UR10e, choix de configuration
       alertes.py                 limites, singularités, collisions simplifiées
-  web/robot/ur10e/               maillages officiels UR10e (licence BSD-3)
+  web/robot/ur10/, ur10e/        maillages officiels UR10 et UR10e (licence BSD-3)
     app.py                       point d'entrée appelé par le web : motif + réglages → résultat JSON
   motifs/
     exemple/motif.py             les 3 séries de lignes du .ghx : modèle à copier
@@ -154,9 +154,10 @@ On refait la calibration seulement si la palette ou le robot bouge.
 
 Le bras est affiché dans l'aperçu : les étudiants voient la machine imprimer leur motif.
 
-- **Modèles 3D** : maillages officiels de l'UR10e (dépôt `Universal_Robots_ROS2_Description`, licence
-  BSD-3), avec ses paramètres de cinématique et ses limites articulaires. **Buse** : forme simplifiée
-  (cylindre aux dimensions réelles, décalage du TCP repris du .ghx).
+- **Modèles 3D** : maillages officiels de l'UR10 (CB3, le robot de l'atelier) et de l'UR10e (dépôt
+  `Universal_Robots_ROS2_Description`, licence BSD-3), avec leurs paramètres de cinématique et leurs
+  limites articulaires. **Buse** : forme simplifiée (cylindre aux dimensions réelles, décalage du TCP
+  repris du .ghx).
 - **Cinématique** :
   - la directe est déjà validée sur `betonrobot.script` ;
   - l'inverse est analytique, avec 8 solutions et un choix de configuration continu d'un point à l'autre ;
@@ -176,7 +177,8 @@ Le bras est affiché dans l'aperçu : les étudiants voient la machine imprimer 
 
 ## 9. Export URScript (`urscript.py`)
 
-Robot sous **PolyScope 5** : on vérifie chaque fonction dans le manuel URScript 5.x.
+Robot **UR10 de génération CB3**, logiciel **URSoftware 3.15.8** (relevé sur la tablette le
+2026-12-04) : on vérifie chaque fonction dans le manuel URScript 3.15.
 
 - **Mouvements en poses cartésiennes** (`movel`/`movep` sur des poses) : le contrôleur calcule lui-même
   les angles avec sa propre calibration. Le calcul de l'application sert seulement à l'aperçu et aux
@@ -184,8 +186,9 @@ Robot sous **PolyScope 5** : on vérifie chaque fonction dans le manuel URScript
 - En-tête : `set_tcp`, `set_payload` (**masse réelle de la buse à mesurer** : le .script déclare
   0,1 kg) et la pose de la palette.
 - Mouvements **linéaires raccordés** : `movep` ou `movel` avec un rayon `r` réglable (1 à 2 mm) et une
-  vitesse constante en m/s. **Garder les sommets des bosses** : on ne redécoupe pas à pas constant,
-  on ajoute seulement des points intermédiaires si un segment est trop long.
+  vitesse constante en m/s. **Garder les sommets des bosses** : on ne redécoupe pas à pas constant.
+  Les segments trop longs sont coupés pour l'aperçu seulement : le programme n'a **aucun point
+  aligné** (le CB3 refusait le raccord suivant : « rayon de raccord trop petit », C171A10).
 - Approche au-dessus du premier point, descente, départ de l'extrusion, impression, arrêt de
   l'extrusion, dégagement.
 - **Extrusion** : sortie à préciser (digitale ou analogique, numéro). En attendant, fonctions
@@ -229,4 +232,4 @@ Une étape = une session. On vérifie avant de passer à la suivante.
 - Largeur du cordon, hauteur de couche et vitesse : fixées pendant les essais.
 - Emplacement et hauteur de la palette par rapport au robot : à choisir avec le mode de placement.
 - Masse de la buse : à mesurer.
-- Numéro exact de version de PolyScope 5.
+- ~~Numéro exact de version de PolyScope~~ : URSoftware 3.15.8 (UR10 CB3).

@@ -1,16 +1,17 @@
-"""Génération du programme URScript (PolyScope 5).
+"""Génération du programme URScript (UR10 CB3, PolyScope 3.15 ; fonctions aussi présentes en 5.x).
 
 Principes (CDC §9) :
 - poses cartésiennes dans le repère de la palette : pose_trans(palette, p[...]), buse verticale ;
   le contrôleur calcule lui-même les angles des articulations ;
 - mouvements linéaires raccordés (movep) à vitesse constante ; on ne redécoupe PAS le chemin
-  à pas constant (les sommets des bosses sont gardés), on ajoute seulement des points dans
-  les segments trop longs ;
+  à pas constant (les sommets des bosses sont gardés) ; aucun point aligné : le contrôleur du CB3
+  refusait le raccord qui suit un point où le chemin ne tourne pas (sans_points_alignes) ;
 - structure reprise du programme d'Établi (UR5e : 85 000 movep, fluide et fidèle à la courbe) :
   les mouvements sont rangés dans des blocs (fonctions bloc_1, bloc_2…) de 500 lignes au plus,
   appelés l'un après l'autre ; les valeurs utilisées dans les blocs (palette, A, V, VA,
   haut_tour) sont déclarées « global » pour y être lisibles ;
-- approche au-dessus du premier point, descente, extrusion, impression, arrêt, dégagement ;
+- approche au-dessus du premier point, descente, extrusion, impression, arrêt, dégagement, puis
+  retour au zéro (au contact du coin (0, 0), comme au lancement) ;
 - pauses : le robot s'arrête au point d'attente (à côté du dessin) et attend que quelqu'un
   appuie sur « Continuer » sur la tablette. L'extrusion est continue : le programme ne coupe pas
   la pompe, le béton coule pendant la pause (le message le rappelle).
@@ -35,6 +36,12 @@ ECART_MIN = 0.05
 PART_ARRONDI = 0.45
 # Lignes au plus par bloc du programme (comme le programme d'Établi, fluide sur un UR5e).
 LIGNES_PAR_BLOC = 500
+# Au lancement, un zéro pris à plus de 20 cm du coin (0, 0) prévu par l'aperçu fait afficher un
+# avertissement : la portée du robot n'a été vérifiée que pour la position prévue (mm).
+ECART_ZERO_MAX = 200.0
+# Au lancement, la buse garde l'orientation donnée à la main ; si elle penche de plus de cet angle
+# (degrés), un avertissement : la surface de la bride doit être parallèle au plateau.
+PENTE_BUSE_MAX = 3.0
 
 
 def ascii(texte):
@@ -67,6 +74,33 @@ def preparer_points(path, hauteur_buse, longueur_max):
                 points.append(tuple(a[m] + (q[m] - a[m]) * k / n for m in range(3)))
         points.append(q)
     return points
+
+
+def distance_au_segment(q, a, b):
+    """Distance (mm) du point q au segment [a, b]."""
+    ab = [b[m] - a[m] for m in range(3)]
+    longueur2 = sum(c * c for c in ab)
+    if longueur2 == 0:
+        return math.dist(q, a)
+    t = sum((q[m] - a[m]) * ab[m] for m in range(3)) / longueur2
+    t = max(0.0, min(1.0, t))
+    return math.dist(q, [a[m] + t * ab[m] for m in range(3)])
+
+
+def sans_points_alignes(points, ecart=ECART_MIN):
+    """Retire les points où le chemin ne tourne pas (à moins de ecart mm de la ligne droite qui les
+    saute) : les points ajoutés dans les segments trop longs, ou ceux d'une ligne droite du dessin.
+    Le chemin reste le même. Sur le robot (UR10, CB3), le raccord qui suivait un tel point était
+    refusé (« movep : rayon de raccord trop petit », C171A10) ; le programme d'Établi, fluide, n'en
+    avait aucun. Le premier et le dernier point sont gardés."""
+    if len(points) < 3:
+        return list(points)
+    gardes = [points[0]]
+    for k in range(1, len(points) - 1):
+        if distance_au_segment(points[k], gardes[-1], points[k + 1]) >= ecart:
+            gardes.append(points[k])
+    gardes.append(points[-1])
+    return gardes
 
 
 def rayons_arrondi(points, rayon):
@@ -191,6 +225,76 @@ def lignes_de_tour(numero, message, tour, attente, hauteur_buse, levee):
     ]
 
 
+def programme_urp(nom, script, version):
+    """Programme PolyScope 3.x (fichier .urp) qui contient tout le script, construit comme celui
+    d'Établi : le robot l'ouvre avec « Charger le programme ». Un seul nœud Script, en mode
+    fichier, dont le contenu est gardé dans le programme (cachedContents) ; le nom du fichier
+    .script est noté à côté. nom : nom du programme, sans extension ; version : logiciel du robot
+    (« 3.15.8 »).
+    Installation : celle du robot, « ../default », comptée depuis le dossier du .urp : le .urp est
+    lu à la racine de la clé USB, que le CB3 monte dans /programs/usbdisk, et l'installation du
+    robot est /programs/default.installation, un dossier plus haut. Vérifié sur le vrai robot
+    (2026-12-04) : un .urp en « ../default » se charge depuis la clé ; en « default », la tablette
+    cherche l'installation sur la clé et refuse le programme (« fichier d'installation
+    introuvable ») en gardant le programme déjà chargé. Dans URSim : mettre le .urp dans un
+    sous-dossier de programs."""
+    contenu = script.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return "\n".join([
+        '<URProgram name="%s" installation="default" installationRelativePath="../default" '
+        'createdIn="%s" lastSavedIn="%s">' % (nom, version, version),
+        "  <children>",
+        '    <MainProgram runOnlyOnce="true" InitVariablesNode="false">',
+        "      <children>",
+        '        <Script type="File">',
+        "          <cachedContents>%s</cachedContents>" % contenu,
+        "          <file>%s.script</file>" % nom,
+        "        </Script>",
+        "      </children>",
+        "    </MainProgram>",
+        "  </children>",
+        "</URProgram>",
+        "",
+    ])
+
+
+def prise_du_zero(montee):
+    """Fonction prendre_le_zero(), comme G92 en G-code : avant de lancer, la pointe de la buse a
+    été amenée à la main (au pendant) sur le coin (0, 0) du plateau, au contact. Ce point devient
+    le zéro du dessin en x, y et z ; les axes gardent le sens de la cellule (repère de la palette).
+    La buse garde l'orientation donnée à la main pendant tout le programme (le poignet ne tourne
+    pas : test des axes sur le vrai robot, 2026-12-04) ; si elle penche de plus de PENTE_BUSE_MAX,
+    un message prévient. Si ce zéro est à plus de ECART_ZERO_MAX du coin prévu par l'aperçu, un
+    message prévient (Continuer ou arrêter le programme). Puis la buse remonte à la verticale de
+    'montee' mm : la garde en Z, pas plus ; au coin (0, 0), le bras est presque tendu et la buse ne
+    peut y monter que de 15 cm environ (UR10 de la cellule, relevé du 2026-12-04)."""
+    message = ("Le zero (pointe de la buse) est a plus de %g cm du coin (0, 0) prevu dans l'apercu : la "
+               "portee du robot n'a pas ete verifiee ici. Continuer seulement si la buse est bien sur le "
+               "coin (0, 0) du plateau." % (ECART_ZERO_MAX / 10))
+    penchee = ("La buse penche de plus de %g degres : elle imprimerait ainsi tout le dessin. Arreter et "
+               "remettre la surface de la bride parallele au plateau, ou Continuer." % PENTE_BUSE_MAX)
+    return [
+        "  # zero du dessin (comme G92) : la pointe de la buse, amenee a la main sur le coin (0, 0)",
+        "  def prendre_le_zero():",
+        "    sleep(0.2)  # le TCP de la buse est pris en compte",
+        "    zero = get_actual_tcp_pose()",
+        '    textmsg("trame-beton : zero du dessin (repere du robot, m) ", zero)',
+        "    if point_dist(zero, palette) > %s:" % nombre(ECART_ZERO_MAX / 1000, 3),
+        '      popup(%s, title="trame-beton : zero du dessin", warning=True, blocking=True)' % texte(message),
+        "    end",
+        "    # origine a la pointe de la buse ; les axes gardent le sens de la cellule",
+        "    global palette = p[zero[0], zero[1], zero[2], palette[3], palette[4], palette[5]]",
+        "    # la buse garde l'orientation donnee a la main (le poignet ne tourne pas)",
+        "    global buse = p[0.0, 0.0, 0.0, zero[3], zero[4], zero[5]]",
+        "    axe = pose_trans(buse, p[0.0, 0.0, 1.0, 0.0, 0.0, 0.0])  # axe de la buse (vers le bas : -1)",
+        "    if axe[2] > %s:" % nombre(-math.cos(math.radians(PENTE_BUSE_MAX)), 5),
+        '      popup(%s, title="trame-beton : buse penchee", warning=True, blocking=True)' % texte(penchee),
+        "    end",
+        "    # la buse remonte a la verticale avant d'aller au depart",
+        "    movel(pose_add(zero, p[0.0, 0.0, %s, 0.0, 0.0, 0.0]), a=A, v=VA)" % nombre(montee / 1000, 4),
+        "  end",
+    ]
+
+
 def en_blocs(instructions, taille=LIGNES_PAR_BLOC):
     """Range les instructions (chacune : une liste de lignes) en blocs d'au plus 'taille' lignes,
     dans l'ordre ; une instruction n'est jamais coupée (une pause et sa tour restent ensemble)."""
@@ -205,15 +309,15 @@ def en_blocs(instructions, taille=LIGNES_PAR_BLOC):
     return blocs
 
 
-def generer(path, repere, reglages, entete=(), simulation=False, pauses=(), tours=None):
+def generer(path, repere, reglages, entete=(), pauses=(), tours=None):
     """Texte du programme URScript.
 
     path     : parcours de la buse, points (x, y, z) en mm dans le repère de la palette
-    repere   : repère de la palette (calibration.repere_palette)
+    repere   : repère de la palette (calibration.repere_palette) : sens des axes, et coin (0, 0)
+               prévu ; le zéro est pris à la pointe de la buse au lancement (prise_du_zero)
     reglages : {"outil": …, "impression": …, "extrusion": …} de config/cellule.toml
                (impression.hauteur_buse déjà remplacée si elle était provisoire)
     entete   : lignes de commentaire à mettre en tête (dessin, valeurs provisoires…)
-    simulation : True = calibration de simulation ; le programme prévient au démarrage
     pauses   : [(indice dans path, message), …] : le robot s'arrête au point path[indice] et
                attend « Continuer » avec ce message
     tours    : {indice dans path: {"centre", "rayon", "pas", "hauteur_max"}} : à ces pauses, la buse
@@ -225,7 +329,9 @@ def generer(path, repere, reglages, entete=(), simulation=False, pauses=(), tour
     # le parcours coupé aux points d'attente : un morceau entre deux pauses
     coupes = sorted(i for i, _ in pauses)
     bornes = [0] + coupes + [len(path) - 1]
-    morceaux = [preparer_points(path[a:b + 1], imp["hauteur_buse"], imp["longueur_max_segment"])
+    # sans point aligné : les segments trop longs ne sont coupés que pour l'aperçu (voir app.robot)
+    morceaux = [sans_points_alignes(preparer_points(path[a:b + 1], imp["hauteur_buse"],
+                                                    imp["longueur_max_segment"]))
                 for a, b in zip(bornes, bornes[1:])]
     messages = [m for _, m in sorted(pauses)]
     # hauteur du trajet levé au point d'attente de chaque pause (buse comprise)
@@ -233,7 +339,9 @@ def generer(path, repere, reglages, entete=(), simulation=False, pauses=(), tour
     points = [p for m in morceaux for p in m]
     if len(points) < 2:
         raise ValueError("Le chemin est vide : rien à imprimer.")
-    rx, ry, rz = orientation_buse(outil.get("rotation_z", 0.0), repere)
+    # orientation prévue de la buse, dans le repère du robot (remplacée au lancement par celle
+    # donnée à la main, voir prise_du_zero)
+    rx, ry, rz = vecteur_rotation(buse_dans_base(outil.get("rotation_z", 0.0)))
     tcp = [v / 1000 for v in outil["tcp"][:3]] + list(outil["tcp"][3:])
     cog = [v / 1000 for v in outil["centre_gravite"]]
     a = imp["acceleration"] / 1000
@@ -243,7 +351,9 @@ def generer(path, repere, reglages, entete=(), simulation=False, pauses=(), tour
     longueur = sum(math.dist(p, q) for p, q in zip(points, points[1:]))
 
     lignes = ["# Programme genere par trame-beton : NE PAS MODIFIER A LA MAIN",
-              "# VALIDER DANS URSIM AVANT TOUT PASSAGE SUR LE ROBOT"]
+              "# VALIDER DANS URSIM AVANT TOUT PASSAGE SUR LE ROBOT",
+              "# AVANT DE LANCER : amener la pointe de la buse sur le coin (0, 0) du plateau, au contact :",
+              "# ce point devient le zero du dessin en x, y et z (comme G92)"]
     lignes += ["# " + ascii(t) for t in entete]
     lignes += ["# %d points, %.1f m de cordon, environ %d min a %g mm/s"
                % (len(points), longueur / 1000, round(longueur / imp["vitesse"] / 60), imp["vitesse"])]
@@ -259,15 +369,18 @@ def generer(path, repere, reglages, entete=(), simulation=False, pauses=(), tour
                "  set_tcp(%s)" % pose(tcp),
                "  set_payload(%s, [%s])" % (nombre(outil["masse_kg"], 3), ", ".join(nombre(c) for c in cog)),
                "  # valeurs lues dans tout le programme, blocs compris (global)",
-               "  # repere de la palette : origine au coin (0, 0), x le long du grand cote",
+               "  # repere de la palette : origine au coin (0, 0), x le long du grand cote (coin prevu par",
+               "  # l'apercu ; remplace au lancement par le zero pris a la buse)",
                "  global palette = %s" % pose(pose_ur(repere)),
                "  global A = %s  # acceleration (m/s2)" % nombre(a, 4),
                "  global V = %s  # vitesse d'impression (m/s)" % nombre(v, 4),
                "  global VA = %s  # vitesse d'approche et de degagement (m/s)" % nombre(v_app, 4),
-               "  # point de la palette en mm -> pose du robot, buse verticale vers le bas",
+               "  # orientation de la buse dans le repere du robot (au lancement : celle donnee a la main)",
+               "  global buse = p[0.0, 0.0, 0.0, %s, %s, %s]" % (nombre(rx), nombre(ry), nombre(rz)),
+               "  # point de la palette en mm -> pose du robot, buse dans son orientation",
                "  def pt(x, y, z):",
-               "    return pose_trans(palette, p[x / 1000.0, y / 1000.0, z / 1000.0, %s, %s, %s])"
-               % (nombre(rx), nombre(ry), nombre(rz)),
+               "    q = pose_trans(palette, p[x / 1000.0, y / 1000.0, z / 1000.0, 0.0, 0.0, 0.0])",
+               "    return p[q[0], q[1], q[2], buse[3], buse[4], buse[5]]",
                "  end"]
     lignes += fonctions_extrusion(extrusion)
     if any(i in tours for i in coupes):
@@ -308,10 +421,9 @@ def generer(path, repere, reglages, entete=(), simulation=False, pauses=(), tour
         lignes += ["  def bloc_%d():" % k] + ["  " + l for l in bloc] + ["  end"]
 
     premier, dernier = points[0], points[-1]
-    if simulation:
-        lignes.append('  popup("Calibration de SIMULATION : ne pas lancer sur le vrai robot.", '
-                      'title="trame-beton", warning=True, blocking=True)')
-    lignes += ['  textmsg("trame-beton : approche")',
+    lignes += prise_du_zero(h)
+    lignes += ["  prendre_le_zero()",
+               '  textmsg("trame-beton : approche")',
                "  movej(%s, a=1.0, v=0.3)" % p_txt(premier, h),
                "  movel(%s, a=A, v=VA)" % p_txt(premier),
                "  extrusion_on()",
@@ -319,6 +431,11 @@ def generer(path, repere, reglages, entete=(), simulation=False, pauses=(), tour
     lignes += ["  bloc_%d()" % k for k in range(1, len(blocs) + 1)]
     lignes += ["  extrusion_off()",
                "  movel(%s, a=A, v=VA)" % p_txt(dernier, h),
+               "  # retour au zero : au-dessus du coin (0, 0) a la garde en Z, puis la buse redescend au",
+               "  # contact, comme au lancement : le programme suivant peut prendre le meme zero",
+               '  textmsg("trame-beton : retour au zero")',
+               "  movej(pt(0.0, 0.0, %s), a=1.0, v=0.3)" % nombre(h, 2),
+               "  movel(pt(0.0, 0.0, 0.0), a=A, v=VA)",
                '  textmsg("trame-beton : fini")',
                "end",
                "trame_beton()",

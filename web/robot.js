@@ -1,21 +1,33 @@
-// Le bras UR10e dans la scène : maillages visuels officiels (web/robot/ur10e/visuel, licence BSD-3),
+// Le bras dans la scène : maillages visuels officiels (web/robot/<modèle>/visuel, licence BSD-3),
 // assemblés comme dans Universal_Robots_ROS2_Description (ur_macro.xacro), plus une buse
 // simplifiée. Unités du bras : mètres (le groupe est mis à l'échelle ×1000 pour la scène en mm).
+// Deux modèles : UR10 (génération CB3, logiciel 3.x) et UR10e (logiciel 5.x).
 
 import * as THREE from "three";
 import { ColladaLoader } from "three/addons/loaders/ColladaLoader.js";
 
 const PI = Math.PI;
 
-// articulations : origine (xyz en m, rpy en rad) puis rotation autour de z
-const ARTICULATIONS = [
-  { xyz: [0, 0, 0.1807], rpy: [0, 0, 0], maillage: "shoulder", decalage: { xyz: [0, 0, 0], rpy: [0, 0, PI] } },
-  { xyz: [0, 0, 0], rpy: [PI / 2, 0, 0], maillage: "upperarm", decalage: { xyz: [0, 0, 0.1762], rpy: [PI / 2, 0, -PI / 2] } },
-  { xyz: [-0.6127, 0, 0], rpy: [0, 0, 0], maillage: "forearm", decalage: { xyz: [0, 0, 0.0393], rpy: [PI / 2, 0, -PI / 2] } },
-  { xyz: [-0.57155, 0, 0.17415], rpy: [0, 0, 0], maillage: "wrist1", decalage: { xyz: [0, 0, -0.135], rpy: [PI / 2, 0, 0] } },
-  { xyz: [0, -0.11985, 0], rpy: [PI / 2, 0, 0], maillage: "wrist2", decalage: { xyz: [0, 0, -0.12], rpy: [0, 0, 0] } },
-  { xyz: [0, 0.11655, 0], rpy: [PI / 2, PI, PI], maillage: "wrist3", decalage: { xyz: [0, -0.0005, -0.1168], rpy: [PI / 2, 0, 0] } },
-];
+// articulations de chaque modèle : origine (xyz en m, rpy en rad) puis rotation autour de z ;
+// « decalage » place le maillage sur l'articulation (visual_parameters.yaml)
+const MODELES = {
+  UR10: [
+    { xyz: [0, 0, 0.1273], rpy: [0, 0, 0], maillage: "shoulder", decalage: { xyz: [0, 0, 0], rpy: [0, 0, PI] } },
+    { xyz: [0, 0, 0], rpy: [PI / 2, 0, 0], maillage: "upperarm", decalage: { xyz: [0, 0, 0.220941], rpy: [PI / 2, 0, -PI / 2] } },
+    { xyz: [-0.612, 0, 0], rpy: [0, 0, 0], maillage: "forearm", decalage: { xyz: [0, 0, 0.049042], rpy: [PI / 2, 0, -PI / 2] } },
+    { xyz: [-0.5723, 0, 0.163941], rpy: [0, 0, 0], maillage: "wrist1", decalage: { xyz: [0, 0, -0.1149], rpy: [PI / 2, 0, 0] } },
+    { xyz: [0, -0.1157, 0], rpy: [PI / 2, 0, 0], maillage: "wrist2", decalage: { xyz: [0, 0, -0.1158], rpy: [0, 0, 0] } },
+    { xyz: [0, 0.0922, 0], rpy: [PI / 2, PI, PI], maillage: "wrist3", decalage: { xyz: [0, 0.001, -0.0922], rpy: [PI / 2, 0, 0] } },
+  ],
+  UR10e: [
+    { xyz: [0, 0, 0.1807], rpy: [0, 0, 0], maillage: "shoulder", decalage: { xyz: [0, 0, 0], rpy: [0, 0, PI] } },
+    { xyz: [0, 0, 0], rpy: [PI / 2, 0, 0], maillage: "upperarm", decalage: { xyz: [0, 0, 0.1762], rpy: [PI / 2, 0, -PI / 2] } },
+    { xyz: [-0.6127, 0, 0], rpy: [0, 0, 0], maillage: "forearm", decalage: { xyz: [0, 0, 0.0393], rpy: [PI / 2, 0, -PI / 2] } },
+    { xyz: [-0.57155, 0, 0.17415], rpy: [0, 0, 0], maillage: "wrist1", decalage: { xyz: [0, 0, -0.135], rpy: [PI / 2, 0, 0] } },
+    { xyz: [0, -0.11985, 0], rpy: [PI / 2, 0, 0], maillage: "wrist2", decalage: { xyz: [0, 0, -0.12], rpy: [0, 0, 0] } },
+    { xyz: [0, 0.11655, 0], rpy: [PI / 2, PI, PI], maillage: "wrist3", decalage: { xyz: [0, -0.0005, -0.1168], rpy: [PI / 2, 0, 0] } },
+  ],
+};
 
 // groupe placé selon une origine URDF : rpy = Rz(yaw)·Ry(pitch)·Rx(roll)
 function origine(xyz, rpy) {
@@ -25,8 +37,12 @@ function origine(xyz, rpy) {
   return g;
 }
 
-// Crée le bras. Renvoie { groupe, articulations } ; articulations[i].rotation.z = angle i.
-export async function creerRobot(dossier) {
+// Crée le bras du modèle donné (« UR10 » ou « UR10e »), maillages lus dans dossier/<modèle>.
+// Renvoie { groupe, articulations, tool0 } ; articulations[i].rotation.z = angle i.
+export async function creerRobot(dossier, modele) {
+  const ARTICULATIONS = MODELES[modele];
+  if (!ARTICULATIONS) throw new Error(`modèle de robot inconnu : ${modele}`);
+  dossier = `${dossier}/${modele.toLowerCase()}`;
   const chargeur = new ColladaLoader();
   const noms = ["base", ...ARTICULATIONS.map((a) => a.maillage)];
   // un fichier après l'autre, trois essais chacun : un petit serveur local refuse les
@@ -87,9 +103,11 @@ export function creerBuse(tcp) {
   const materiau = new THREE.MeshStandardMaterial({ color: "#8a8f98", metalness: 0.4, roughness: 0.4 });
   const groupe = new THREE.Group();
 
-  const platine = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, z, 24), materiau);
+  // platine contre la bride (3 cm d'épaisseur au plus : une buse dans l'axe est bien plus longue)
+  const epaisseur = Math.min(z, 0.03);
+  const platine = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, epaisseur, 24), materiau);
   platine.rotation.x = PI / 2;                   // cylindre le long de z de tool0
-  platine.position.set(0, 0, z / 2);
+  platine.position.set(0, 0, epaisseur / 2);
   groupe.add(platine);
 
   // axe de la buse : l'axe z du TCP, exprimé dans tool0
@@ -102,7 +120,7 @@ export function creerBuse(tcp) {
   const haut = pointe.clone().addScaledVector(axe, -longueur);
 
   // bras : de la platine jusqu'au haut de la buse
-  const depart = new THREE.Vector3(0, 0, z);
+  const depart = new THREE.Vector3(0, 0, epaisseur);
   groupe.add(barre(depart, haut, 0.015, materiau));
   // buse : cône qui finit en pointe au TCP
   const buse = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.018, longueur, 24), materiau);

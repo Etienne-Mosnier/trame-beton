@@ -100,7 +100,7 @@ def test_robot_renvoie_les_alertes():
     s = statuts(r["alertes"])
     assert s["Tout est à portée du robot"] == "ok"
     assert s["Pas de collision"] == "ok"
-    # buse tournée de 45° (config) : le poignet ne s'aligne jamais sur le haricot
+    # buse dans l'axe, bride parallèle à la palette : le poignet ne s'aligne jamais
     assert s["Poignet jamais aligné"] == "ok"
     assert all(a["statut"] == "ok" for a in r["alertes"])
 
@@ -111,7 +111,8 @@ def test_portee_et_orientation_du_robot():
     json.loads(app.placement(""))
     p = json.loads(app.portee_robot())
     assert p["nord"] == pytest.approx([0, 1], abs=1e-6)      # nord par défaut : +Y du robot
-    assert p["z"] == 8.7                                       # niveau de la palette (simulation)
+    # niveau de la palette (coin relevé sur la tablette, config/cellule.toml)
+    assert p["z"] == app.CONFIG["calibration_simulation"]["origine"][2] == 10.4
     # zone atteignable : un anneau autour du robot (repère du robot), sans le pied
     exterieur, *trous = p["zone"][0]
     assert len(trous) == 1                                    # un anneau : un seul trou
@@ -119,9 +120,13 @@ def test_portee_et_orientation_du_robot():
     assert zone.contains(Point(700, 0))
     assert not zone.contains(Point(0, 0))
     assert not zone.contains(Point(1400, 0))
-    # un vrai cercle, décalé du côté où pointe la buse
-    assert 1100 < p["rayon_ext"] < 1300 and 300 <= p["rayon_int"] < 500
-    assert 50 < math.hypot(*p["centre"]) < 250
+    # buse dans l'axe de la bride : un vrai cercle, centré sur l'axe du robot ; au milieu, le
+    # poignet reste loin de l'axe de la base (singularité d'épaule, alerte « Épaule dégagée »)
+    from trame.robot.alertes import MARGE_EPAULE
+    from trame.robot.cinematique import D
+    assert 1200 < p["rayon_ext"] < 1300
+    assert 1000 * (D[3] + MARGE_EPAULE) <= p["rayon_int"] + 0.5 and p["rayon_int"] < 250
+    assert math.hypot(*p["centre"]) < 5
     # chaque point de l'anneau est vraiment atteignable (le cercle est prudent)
     imp = app.reglages_impression()
     outil = app.CONFIG["outil"]
@@ -138,8 +143,16 @@ def test_portee_et_orientation_du_robot():
                         (p["z"] + imp["hauteur_buse"]) / 1000]
             if math.hypot(T[0, 3], T[1, 3]) * 1000 > 205:        # hors du pied du robot
                 assert inverse(T @ tcp_inv), (k, r)
-    # la palette de simulation est presque entièrement atteignable
-    assert p["atteignable"] >= 90
+    # robot placé comme relevé sur la tablette (2026-12-04) : toute la palette est atteignable sauf
+    # le coin devant à droite (1,34 m du pied) ; le coin zéro est juste à la limite (1,27 m) : avec
+    # la garde en Z de 10 cm, la zone (prudente) en laisse une pointe de 3 cm au plus (le zéro et
+    # la garde au-dessus restent atteignables : test_retour_au_zero dans test_robot.py)
+    assert p["atteignable"] == 99
+    repere, _ = app.calibration()
+    vers_palette = np.array([repere["x"][:2], repere["y"][:2]])
+    for X, Y in (q for poly in p["hors_palette"] for anneau in poly for q in anneau):
+        x, y = vers_palette @ (np.array([X, Y]) - np.array(repere["origine"][:2]))
+        assert (x > 1000 and y < 100) or (x < 30 and y < 30), (x, y)
 
 
 def test_attente_loin_du_bord_de_la_portee():
