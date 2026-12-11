@@ -32,8 +32,6 @@ from trame.robot.calibration import pose_ur, vecteur_rotation
 
 # Écart en dessous duquel deux points consécutifs n'en font qu'un (mm).
 ECART_MIN = 0.05
-# Un arrondi ne prend jamais plus que cette part du segment voisin le plus court.
-PART_ARRONDI = 0.45
 # Lignes au plus par bloc du programme (comme le programme d'Établi, fluide sur un UR5e).
 LIGNES_PAR_BLOC = 500
 # Au lancement, un zéro pris à plus de 20 cm du coin (0, 0) prévu par l'aperçu fait afficher un
@@ -104,12 +102,13 @@ def sans_points_alignes(points, ecart=ECART_MIN):
 
 
 def rayons_arrondi(points, rayon):
-    """Rayon de raccord de chaque point (mm) : jamais plus que PART_ARRONDI du segment voisin
-    le plus court, pour que deux arrondis ne se chevauchent pas ; 0 au premier et au dernier."""
+    """Rayon de raccord de chaque point (mm) : le même partout (choix de l'enseignant,
+    2026-12-11), 0 au premier et au dernier. Il n'est plus réduit sur les segments courts : là où
+    un segment est plus court que deux rayons, les deux arrondis se chevauchent (à valider dans
+    URSim)."""
     rayons = [0.0] * len(points)
     for k in range(1, len(points) - 1):
-        voisin = min(math.dist(points[k - 1], points[k]), math.dist(points[k], points[k + 1]))
-        rayons[k] = min(rayon, PART_ARRONDI * voisin)
+        rayons[k] = rayon
     return rayons
 
 

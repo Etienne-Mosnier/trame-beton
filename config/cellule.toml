@@ -29,7 +29,7 @@ rotation_z = -178.8                   # degrés, rotation de la buse autour de l
 
 [impression]
 vitesse = 72.0                        # mm/s (valeur du .ghx)
-rayon_raccord = 1.5                   # mm, rayon r de movep/movel (1 à 2 mm)
+rayon_raccord = 2.0                   # mm, rayon r de movep, le même partout (2026-12-11)
 acceleration = 1200.0                 # mm/s² : comme le programme d'Établi (UR5e), fluide et fidèle
                                       # à la courbe ; assez pour garder la vitesse dans les virages
 hauteur_buse = 0.0                    # mm au-dessus de la bâche pour la 1re couche, À FIXER (0 = hauteur de couche)
