@@ -12,7 +12,6 @@ import math
 import numpy as np
 
 from trame.robot.cinematique import D, DECALAGES, LIMITES, dh
-from trame.robot.urscript import PART_ARRONDI
 
 # Seuils (degrés ou mètres)
 MARGE_LIMITE = 10.0        # alerte quand une articulation est à moins de 10° de sa limite
@@ -23,6 +22,7 @@ RAYON_SOCLE = 0.10         # socle du robot : cylindre de 10 cm de rayon
 HAUT_SOCLE = 0.18          # jusqu'à l'épaule (m)
 MARGE_PALETTE = 0.002      # m au-dessus de la bâche
 SURPLUS_MAX = 0.25         # alerte quand un virage ajoute plus d'un quart de largeur de cordon de béton
+PART_ARRONDI = 0.45        # estimation : un arrondi ne prend pas plus de 45 % du segment voisin
 
 # Morceaux du bras : (nom, articulation de départ, d'arrivée, rayon)
 # Les points sont les origines des repères DH ; le bras et l'avant-bras sont décalés le long de
@@ -123,8 +123,9 @@ def ralentissements(points, imprime, vitesse, acceleration, rayon_raccord, large
     épais). Les petits ralentissements (bosses) ne comptent pas.
     points   : points du programme (mm) ; imprime[k] : vrai si la buse pose du béton au point k
                (pas les trajets buse levée) ; les montées et descentes ne comptent pas
-    rayon_raccord : rayon des raccords (mm), réduit à PART_ARRONDI du segment voisin le plus
-               court, comme dans le programme ; acceleration en mm/s²."""
+    rayon_raccord : rayon des raccords (mm), le même partout dans le programme ; là où deux
+               raccords se chevauchent, l'arc ne peut pas prendre plus de PART_ARRONDI du segment
+               voisin le plus court (estimation) ; acceleration en mm/s²."""
     lents, plus_lent = [], vitesse
     for k in range(1, len(points) - 1):
         avant, p, apres = points[k - 1], points[k], points[k + 1]

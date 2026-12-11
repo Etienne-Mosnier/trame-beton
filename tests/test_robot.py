@@ -88,11 +88,12 @@ def test_points_prepares():
     assert points[-1] == (250, 10, 10)                 # le sommet de la bosse est gardé
 
 
-def test_arrondis_sans_chevauchement():
+def test_arrondis_tous_egaux():
+    # choix de l'enseignant (2026-12-11) : le même rayon partout, segments courts compris
     points = [(0, 0, 0), (2, 0, 0), (2, 2, 0), (100, 2, 0), (100, 50, 0)]
-    r = urscript.rayons_arrondi(points, rayon=1.5)
+    r = urscript.rayons_arrondi(points, rayon=2.0)
     assert r[0] == 0 and r[-1] == 0
-    assert r[1] == pytest.approx(0.9) and r[3] == 1.5
+    assert r[1:-1] == [2.0, 2.0, 2.0]
 
 
 def test_sans_points_alignes():

@@ -99,7 +99,8 @@ dessin DXF / SVG ──> CALQUES (trame/dessin.py) : un calque = une ligne d'un 
   plie le bras ainsi, comme le vrai robot qui garde la position où on l'amène à la main. La vue 3D
   regarde depuis la place de la personne qui opère, face au robot.
 - **Mouvement du robot** : reprend la recette du programme d'Établi (UR5e, fluide et fidèle à la
-  courbe) : `movep` raccordés (rayon réduit à 45 % du segment voisin le plus court), sans point
+  courbe) : `movep` raccordés, rayon de 2 mm partout (`rayon_raccord`, choix de l'enseignant du
+  2026-12-11, segments courts compris : les arrondis s'y chevauchent, à valider dans URSim), sans point
   aligné (le CB3 refusait le raccord qui suit : « rayon de raccord trop petit »), accélération
   1,2 m/s², programme rangé en blocs de 500 lignes (`bloc_1`, `bloc_2`…), valeurs lues dans les
   blocs déclarées `global`. La pompe débite toujours pareil : là où le robot doit ralentir dans un
