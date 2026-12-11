@@ -38,7 +38,7 @@ import shapely
 from shapely.geometry import LineString, MultiLineString, Point, box
 from shapely.ops import nearest_points, substring
 
-from trame.moteur.deplacements import trajet_de_pause
+from trame.moteur.deplacements import MARGE_PAUSE, trajet_de_pause
 from trame.moteur.reglage_debit import placer_zigzag
 
 TOL = 0.5      # mm : deux bouts plus proches que ça se touchent (courbe fermée, pas de liaison)
@@ -48,7 +48,6 @@ PENALITE_LEVEE = 400.0   # mm : buse levée au-dessus d'une ligne imprimée (le 
 PENALITE_DEPART = 100.0  # mm : au départ, buse levée au-dessus d'une ligne à venir (un filet de béton
                          # tombe sur la palette nue, puis le cordon le recouvre)
 LARGEUR_RECHERCHE = 16   # nombre de débuts de chemin gardés pendant la recherche du meilleur départ
-MARGE_PAUSE = 5.0        # mm : pendant une pause, le béton qui tombe de la buse reste à 5 mm des cordons
 
 
 # --- 1. enchaîner les courbes -----------------------------------------------------------

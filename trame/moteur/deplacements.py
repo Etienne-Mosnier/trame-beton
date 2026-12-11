@@ -27,9 +27,12 @@ import shapely
 from shapely.geometry import LineString, MultiLineString, Point, box
 from shapely.ops import nearest_points, unary_union
 
+MARGE_PAUSE = 5.0      # mm : pendant une pause, le béton qui tombe de la buse reste à 5 mm des cordons
 MARGE_CADRE = 50.0     # mm : le point d'attente reste à cette distance du bord de la palette et de la portée
 ECART_ATTENTE = 60.0   # mm : le point d'attente est à cette distance du dessin, en plus du rayon
                        # (le béton qui coule pendant la pause y fait un tas)
+PLACE_MIN = 20.0       # mm : le point d'attente est dans une place d'au moins 2 cm de large, pas dans
+                       # un recoin de quelques millimètres (tout juste à la limite de ces distances)
 TOUR_RAYON = 50.0      # mm : rayon de la tour d'une pause (axe du cordon)
 ECART_TOUR = 15.0      # mm : entre le cordon d'une tour et tout autre béton, 5 + 15 = 20 mm au moins
                        # (une tour de béton frais peut s'affaisser et s'élargir)
@@ -170,7 +173,7 @@ def point_d_attente(depuis, enveloppe, cadre, zone, rayon, tours=(), tour=0.0):
     fin, la buse remonte encore au-dessus de ce point). tour : rayon de la tour à construire
     autour de lui (0 : pas de tour) : elle doit tenir dans le cadre, à ECART_TOUR du béton.
     S'il n'y a pas la place, on se rapproche du bord (5 mm) ; à défaut, n'importe quel point libre
-    du cadre. None s'il n'y en a aucun."""
+    du cadre. Toujours dans une place d'au moins PLACE_MIN de large. None s'il n'y en a aucun."""
     deja = unary_union([enveloppe] + [Point(c).buffer(r, quad_segs=8) for c, r in tours])
     ecart = max(rayon + ECART_ATTENTE, tour + rayon + ECART_TOUR) if tour else rayon + ECART_ATTENTE
     hors_dessin = deja.buffer(ecart, quad_segs=8)
@@ -179,6 +182,7 @@ def point_d_attente(depuis, enveloppe, cadre, zone, rayon, tours=(), tour=0.0):
                cadre.buffer(-max(5, empreinte + 5)).difference(hors_dessin)]
     regions.append(cadre.buffer(-5).difference(zone) if zone is not None else cadre.buffer(-5))
     for region in regions:
+        region = region.buffer(-PLACE_MIN / 2).buffer(PLACE_MIN / 2)     # sans les recoins
         if not region.is_empty:
             q = nearest_points(region, Point(depuis))[0]
             return (q.x, q.y)

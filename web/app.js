@@ -9,8 +9,8 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
-import { preparer, URL_PYODIDE } from "./pyodide_trame.mjs?v=8f9fa3e06e2e";
-import { creerBuse, creerRobot } from "./robot.js?v=8f9fa3e06e2e";
+import { preparer, URL_PYODIDE } from "./pyodide_trame.mjs?v=2fd8a9292656";
+import { creerBuse, creerRobot } from "./robot.js?v=2fd8a9292656";
 
 // une couleur par série, dans l'ordre d'impression
 // noir, orange, orange brûlé, orange clair, gris : le rouge est gardé pour les problèmes
@@ -114,12 +114,13 @@ function vue3d() {
   const [lx, ly] = palette;
   const c = paletteMobile.position;
   if (repereCourant) {
-    // le robot (à l'origine) et la palette dans le cadre, vus de derrière le robot
+    // le robot (à l'origine) et la palette dans le cadre, vus de la place de la personne qui
+    // opère : du côté de la palette opposé au robot, face à lui (comme la photo de l'installation)
     const milieu = new THREE.Vector3(c.x / 2, c.y / 2, 200);
-    const recul = new THREE.Vector3(-c.x, -c.y, 0).normalize();
-    const cote = new THREE.Vector3(-recul.y, recul.x, 0);
+    const avant = new THREE.Vector3(c.x, c.y, 0).normalize();
+    const cote = new THREE.Vector3(-avant.y, avant.x, 0);
     controles.target.copy(milieu);
-    camera.position.copy(milieu).addScaledVector(recul, 2600).addScaledVector(cote, 1400).setZ(2600);
+    camera.position.copy(milieu).addScaledVector(avant, 2600).addScaledVector(cote, 500).setZ(2000);
     controles.update();
     activer("vue-3d");
     return;
@@ -273,6 +274,18 @@ function dessinerPalette() {
   );
   bache.position.set(lx / 2, ly / 2, -0.4);
   groupePalette.add(plateau, bache);
+  // zéro du dessin (comme G92) : la pointe de la buse est amenée là, au contact, avant de lancer
+  // le programme du robot ; x et y partent de ce coin
+  groupePalette.add(trait([[0, 0, 1], [150, 0, 1]], "#111111", 4), trait([[0, 0, 1], [0, 150, 1]], "#111111", 4));
+  const zero = new THREE.Mesh(new THREE.RingGeometry(8, 14, 32), new THREE.MeshBasicMaterial({ color: "#111111" }));
+  zero.position.set(0, 0, 1);
+  const nomZero = etiquette("zéro : buse ici au lancement", "#111111", 38);
+  nomZero.position.set(-45, 130, 20);           // juste hors du plateau, le long du trait y
+  const nomX = etiquette("x", "#111111", 38);
+  nomX.position.set(180, 0, 10);
+  const nomY = etiquette("y", "#111111", 38);
+  nomY.position.set(0, 180, 10);
+  groupePalette.add(zero, nomZero, nomX, nomY);
 }
 
 // les cordons en volume, aux dimensions réglées ; « Bosses exagérées » étire la trame en hauteur
@@ -356,7 +369,7 @@ function marquer(groupe, liste, exageration) {
 }
 
 // ---------------------------------------------------------------------------
-// Robot : bras UR10e animé le long du chemin
+// Robot : bras (UR10 ou UR10e, config/cellule.toml) animé le long du chemin
 // ---------------------------------------------------------------------------
 
 const robot = { modele: null, racine: null, donnees: null, lecture: false, t: Infinity, lignes: [] };
@@ -364,9 +377,9 @@ const robot = { modele: null, racine: null, donnees: null, lecture: false, t: In
 // charge le bras une fois (maillages officiels, quelques secondes)
 async function chargerRobot() {
   try {
-    robot.modele = await creerRobot("robot/ur10e");
+    robot.modele = await creerRobot("robot", JSON.parse(app.modele_robot()).modele);
   } catch (erreur) {
-    $("message-robot").textContent = "Le robot n'a pas pu être chargé (" + erreur.message + "). Recharge la page.";
+    $("message-robot").textContent = "Le robot n'a pas pu être chargé (" + erreur.message + "). Recharger la page.";
     console.error(erreur);
     return;
   }
@@ -507,12 +520,15 @@ function dessinerPortee(p) {
   // légende de l'anneau : où la buse peut imprimer
   const m = (v) => (v / 1000).toFixed(2).replace(".", ",");
   const texte = etiquette(`zone d'impression : ${m(p.rayon_int)} à ${m(p.rayon_ext)} m`, "#c2410c", 42);
-  // sur le côté de l'anneau (à 90° de la direction de la palette), pour ne pas la cacher
+  // sur le côté de l'anneau (à 90° de la direction de la palette, à droite vu de la place de la
+  // personne qui opère), pour ne pas la cacher
   const versPalette = new THREE.Vector2(paletteMobile.position.x, paletteMobile.position.y).normalize();
-  texte.position.set(p.centre[0] + versPalette.y * p.rayon_ext, p.centre[1] - versPalette.x * p.rayon_ext, 40);
+  texte.position.set(p.centre[0] - versPalette.y * p.rayon_ext, p.centre[1] + versPalette.x * p.rayon_ext, 40);
+  const decalage = Math.round(Math.hypot(...p.centre) / 10);
   $("legende-portee").textContent = `Anneau orange : zone où la buse peut imprimer, de ${m(p.rayon_int)} à ` +
-    `${m(p.rayon_ext)} m d'un centre décalé de ${Math.round(Math.hypot(...p.centre) / 10)} cm par rapport au ` +
-    `pied du robot (la buse est déportée sur le côté).`;
+    `${m(p.rayon_ext)} m ` + (decalage
+      ? `d'un centre décalé de ${decalage} cm par rapport au pied du robot (buse déportée sur le côté).`
+      : `du pied du robot (buse dans l'axe de la bride).`);
   groupePortee.add(texte);
 
   // axes du robot (comme sur le pendant) : X rouge, Y vert, 40 cm
@@ -960,14 +976,15 @@ async function importer(fichiers, poignees = []) {
   ouvrirDessin([...anciens, ...nouveaux], { garder: ajout, revenus: nouveaux.map((n) => n.nom) });
 }
 
-// télécharge le fichier DXF ou SVG du dernier calcul
+// télécharge un fichier du dernier calcul (DXF, SVG, programme du robot, G-code)
 function telecharger(format) {
   if (!app) return;
   if (!dessin) { alert("Rien à exporter : importer d'abord un dessin."); return; }
   const options = format === "gcode" ? { largeur_essai: Number($("largeur-essai").value) } : {};
   const r = JSON.parse(app.exporter(format, JSON.stringify(options)));
   if (r.erreur) { alert(r.erreur); return; }
-  const type = { svg: "image/svg+xml", dxf: "application/dxf", script: "text/plain", gcode: "text/plain" }[format];
+  const type = { svg: "image/svg+xml", dxf: "application/dxf", script: "text/plain", gcode: "text/plain",
+                 urp: "application/octet-stream" }[format];
   const lien = document.createElement("a");
   lien.href = URL.createObjectURL(new Blob([r.texte], { type }));
   lien.download = r.nom;
@@ -1072,6 +1089,7 @@ async function demarrer() {
   });
   $("export-dxf").onclick = () => telecharger("dxf");
   $("export-svg").onclick = () => telecharger("svg");
+  $("export-urp").onclick = () => telecharger("urp");
   $("export-script").onclick = () => telecharger("script");
   $("export-gcode").onclick = () => telecharger("gcode");
   $("largeur-essai").addEventListener("input", majMaquette);
