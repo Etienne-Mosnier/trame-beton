@@ -416,7 +416,8 @@ def generer(path, repere, reglages, entete=(), pauses=(), tours=None, vides=None
                "  global palette = %s" % pose(pose_ur(repere)),
                "  global A = %s  # acceleration (m/s2)" % nombre(a, 4),
                "  global V = %s  # vitesse d'impression (m/s)" % nombre(v, 4),
-               "  global VA = %s  # vitesse d'approche et de degagement (m/s)" % nombre(v_app, 4),
+               "  global VA = %s  # vitesse pres du zero : montee apres le zero, retour au contact (m/s)"
+               % nombre(v_app, 4),
                "  global VD = %s  # vitesse des deplacements a vide, buse levee (m/s)" % nombre(v_vide, 4),
                "  # orientation de la buse dans le repere du robot (au lancement : celle donnee a la main)",
                "  global buse = p[0.0, 0.0, 0.0, %s, %s, %s]" % (nombre(rx), nombre(ry), nombre(rz)),
@@ -478,12 +479,12 @@ def generer(path, repere, reglages, entete=(), pauses=(), tours=None, vides=None
     lignes += ["  prendre_le_zero()",
                '  textmsg("trame-beton : approche")',
                "  movej(%s, a=1.0, v=0.3)" % p_txt(premier, h),
-               "  movel(%s, a=A, v=VA)" % p_txt(premier),
+               "  movel(%s, a=A, v=VD)" % p_txt(premier),     # à vide, au-dessus de la palette
                "  extrusion_on()",
                '  textmsg("trame-beton : impression")']
     lignes += ["  bloc_%d()" % k for k in range(1, len(blocs) + 1)]
     lignes += ["  extrusion_off()",
-               "  movel(%s, a=A, v=VA)" % p_txt(dernier, h),
+               "  movel(%s, a=A, v=VD)" % p_txt(dernier, h),
                "  # retour au zero : au-dessus du coin (0, 0) a la garde en Z, puis la buse redescend au",
                "  # contact, comme au lancement : le programme suivant peut prendre le meme zero",
                '  textmsg("trame-beton : retour au zero")',

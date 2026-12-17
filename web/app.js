@@ -9,8 +9,8 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
-import { preparer, URL_PYODIDE } from "./pyodide_trame.mjs?v=46a24208ecbc";
-import { creerBuse, creerRobot } from "./robot.js?v=46a24208ecbc";
+import { preparer, URL_PYODIDE } from "./pyodide_trame.mjs?v=9453b11830d1";
+import { creerBuse, creerRobot } from "./robot.js?v=9453b11830d1";
 
 // une couleur par série, dans l'ordre d'impression
 // noir, orange, orange brûlé, orange clair, gris : le rouge est gardé pour les problèmes
@@ -876,7 +876,8 @@ function afficherBilan(r) {
   const tours = r.pauses.filter((p) => p.tour);
   const legendeTours = tours.length
     ? `<div><span class="pastille" style="background:${COULEUR_TOUR}"></span>tour${tours.length > 1 ? "s" : ""} ` +
-      `des pauses : avec le béton qui coule, ${Math.round(tours[0].tour.helice.at(-1)[2] / 10)} cm au plus</div>` : "";
+      `des pauses : avec le béton qui coule, ${Math.round(tours[0].tour.helice.at(-1)[2] / 10)} cm au plus ` +
+      `(accélérée dans l'animation)</div>` : "";
   $("legende").innerHTML = reglage + legendeTours + r.calques.map((nom, i) => {
     const role = i === 0 ? "imprimé en premier" : i === 1 ? "passe par-dessus 1"
       : i === 2 ? "passe par-dessus 1 et 2" : `passe par-dessus 1 à ${i}`;
