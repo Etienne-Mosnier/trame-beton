@@ -87,7 +87,9 @@ donnée à la main.
   qui coule s'y empile). C'est voulu. Vérifier :
   - que le message reste affiché pendant que le robot tourne ;
   - qu'après « Continuer », le robot finit le petit arc en cours, remonte de 10 cm (garde en Z)
-    au-dessus de la tour, passe au-dessus de son centre et repart vers le dessin sans redescendre avant ;
+    au-dessus de la tour, passe au-dessus de son centre, puis repart vers le dessin en redescendant
+    en pente une fois sorti de la tour : il arrive à hauteur de couche au début du calque suivant,
+    sans descente à la verticale ;
   - qu'une pause laissée sans réponse s'arrête d'elle-même à 20 cm de haut : le robot attend
     alors au-dessus de la tour, puis repart quand on appuie sur « Continuer ».
   Si le robot s'arrête au lieu de tourner pendant le message, ou ne repart pas après
@@ -95,6 +97,10 @@ donnée à la main.
 - À la fin, après « Continuer » (pompe coupée), la buse remonte de 10 cm (garde en Z), revient
   au-dessus du coin (0, 0) puis redescend au contact, sur le zéro : le programme suivant peut
   être lancé sans la déplacer.
+- Les déplacements à vide (buse levée : montées, trajets des pauses, descentes en pente vers le
+  calque suivant) vont à 250 mm/s (`vitesse_deplacement` dans `config/cellule.toml`, `VD` dans le
+  programme), plus vite que l'impression. Vérifier que le robot ne s'arrête pas en passant de
+  l'un à l'autre, ni au bas de la descente en pente.
 - Les trajets buse levée passent à 10 cm au-dessus du béton (`hauteur_approche` dans
   `config/cellule.toml`). Au coin (0, 0), le bras est presque tendu : la buse n'y monte pas
   plus haut que cette garde (15 cm au plus avec la position relevée du robot).

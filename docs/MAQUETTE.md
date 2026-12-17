@@ -43,6 +43,6 @@ Lancer à vide `docs/wasp/essai_pause.gcode` (boîtier éteint, sans argile) et 
 | `diametre_plateau`, `marge` | la maquette reste dans ce cercle |
 | `hauteur` | hauteur d'impression maximale |
 | `vitesse` | vitesse d'impression (mm/s), à accorder avec le débit du boîtier |
-| `vitesse_deplacement` | arrivée au départ et dégagement final (mm/s) |
+| `vitesse_deplacement` | arrivée au départ, déplacements à vide des pauses (buse levée), dégagement final (mm/s) |
 | `hauteur_buse` | hauteur de la buse pour la 1re couche (0 = hauteur de couche d'essai) |
 | `hauteur_approche` | la tête arrive au départ et repart à la fin à cette hauteur (mm) |

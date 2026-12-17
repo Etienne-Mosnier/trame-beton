@@ -140,7 +140,8 @@ REGLAGES = {
     "outil": {"tcp": [174.4, 0, 28.86, 1.2092, 1.2092, 1.2092], "masse_kg": 0.1,
               "centre_gravite": [174.4, 0, 28.86], "rotation_z": 0},
     "impression": {"vitesse": 72, "rayon_raccord": 1.5, "acceleration": 500, "hauteur_buse": 5,
-                   "hauteur_approche": 50, "vitesse_approche": 20, "longueur_max_segment": 100},
+                   "hauteur_approche": 50, "vitesse_approche": 20, "vitesse_deplacement": 250,
+                   "longueur_max_segment": 100},
     "extrusion": {"active": True, "type": "digitale", "sortie": 3, "delai_depart": 0.5,
                   "delai_arret": 0.2, "valeur_analogique": 0},
 }
@@ -252,17 +253,25 @@ def test_vitesse_du_robot_reglable():
     assert lent["vitesse"] == 36
     script = json.loads(app.exporter("script"))["texte"]
     assert "  global V = 0.0360  # vitesse d'impression (m/s)" in script.splitlines()
+    # les déplacements à vide (buse levée) gardent leur vitesse, plus rapide que l'impression
+    vd = app.CONFIG["impression"]["vitesse_deplacement"]
+    assert vd > 72
+    assert "  global VD = %s  # vitesse des deplacements a vide, buse levee (m/s)" % urscript.nombre(vd / 1000, 4) \
+        in script.splitlines()
     rapide = json.loads(app.calculer(json.dumps({"vitesse": 72}), texte, "vagues.svg"))
-    assert lent["duree"] == pytest.approx(2 * rapide["duree"], abs=1)
-    # l'animation du robot suit la vitesse choisie ; en plus : un arrêt de 3 s après la ligne de
-    # réglage du débit et à la fin, et les montées et descentes, à la vitesse d'approche
+    r = app._dernier["resultat"]
+    path, vide = r["path"], r["vide"]
+    imprime = sum(math.dist(path[k - 1], path[k]) for k in range(1, len(path)) if not vide[k])
+    a_vide = sum(math.dist(path[k - 1], path[k]) for k in range(1, len(path)) if vide[k])
+    assert a_vide > 0 and rapide["longueur"] == pytest.approx(imprime + a_vide, abs=1)
+    assert rapide["duree"] == pytest.approx(imprime / 72 + a_vide / vd, abs=1)
+    assert lent["duree"] == pytest.approx(imprime / 36 + a_vide / vd, abs=1)
+    # l'animation du robot suit les mêmes vitesses ; en plus : un arrêt de 3 s après la ligne de
+    # réglage du débit et à la fin
     bras = json.loads(app.robot())
-    temps, points = bras["temps"], bras["points"]
+    temps = bras["temps"]
     assert rapide["reglage_debit"]
-    va = app.CONFIG["impression"]["vitesse_approche"]
-    verticales = sum(math.dist(a, b) for a, b in zip(points[1:-2], points[2:-1]) if math.dist(a[:2], b[:2]) < 0.01)
-    en_plus = 2 * app.ATTENTE_ANIMATION + verticales * (1 / va - 1 / 72)
-    assert temps[-2] - temps[1] == pytest.approx(rapide["longueur"] / 72 + en_plus, rel=0.02)
+    assert temps[-2] - temps[1] == pytest.approx(imprime / 72 + a_vide / vd + 2 * app.ATTENTE_ANIMATION, rel=0.02)
 
 
 def ordre_d_execution(texte):
@@ -334,10 +343,28 @@ def test_programme_avec_pauses():
     i = lignes.index('popup("Pause 1 : Continuer", title="trame-beton : pause 1", blocking=True)')
     # le robot s'arrête exactement au point d'attente (movel, sans arrondi) avant le message
     assert lignes[i - 2].startswith("movel(pt(300.00, 0.00,")
-    # montée et descente à la vitesse d'approche
-    assert any(l.startswith("movep(pt(120.00, 0.00,") and "v=VA" in l for l in lignes)
-    assert any(l.startswith("movep(pt(120.00, 40.00,") and "v=VA" in l for l in lignes[i:])
+    # montée et descente (à la verticale) à la vitesse des déplacements à vide
+    assert any(l.startswith("movep(pt(120.00, 0.00,") and "v=VD" in l for l in lignes)
+    assert any(l.startswith("movep(pt(120.00, 40.00,") and "v=VD" in l for l in lignes[i:])
     assert "# 1 pause(s)" in texte
+
+
+def test_deplacements_a_vide_plus_rapides():
+    # ligne, sortie, montée, attente, descente en pente jusqu'à l'entrée, ligne : les mouvements
+    # buse levée se font à la vitesse VD, ceux qui impriment à la vitesse V
+    path = [(0, 0, 0), (100, 0, 0), (120, 5, 0), (120, 5, 50), (300, 0, 50), (200, 50, 20), (120, 40, 0),
+            (0, 40, 0)]
+    vides = [True, False, False, True, True, True, True, False]
+    texte = urscript.generer(path, repere_palette(*SIMU), REGLAGES, pauses=[(4, "Pause 1 : Continuer")],
+                             vides=vides)
+    assert "  global VD = 0.2500  # vitesse des deplacements a vide, buse levee (m/s)" in texte.splitlines()
+    mouvements = ordre_d_execution(texte)
+    vitesses = {m[m.index("pt(") + 3:m.index(")")]: m[m.index("v=") + 2:].split(",")[0].rstrip(")")
+                for m in mouvements[2:-3]}
+    assert vitesses == {"100.00, 0.00, 5.00": "V", "120.00, 5.00, 5.00": "V",      # ligne et sortie
+                        "120.00, 5.00, 55.00": "VD", "300.00, 0.00, 55.00": "VD",  # montée, attente
+                        "200.00, 50.00, 25.00": "VD", "120.00, 40.00, 5.00": "VD",  # descente en pente
+                        "0.00, 40.00, 5.00": "V"}                                  # ligne suivante
 
 
 def test_bride_parallele_a_la_palette():

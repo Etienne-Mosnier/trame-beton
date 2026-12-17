@@ -76,6 +76,26 @@ def test_arrets_au_depart_aux_pauses_et_a_la_fin():
         assert math.dist((valeur(position, "X"), valeur(position, "Y")), (x, y)) < 0.05
 
 
+def test_deplacements_a_vide_plus_rapides():
+    # comme le robot : buse levée (montées, trajets des pauses, descente en pente vers le calque
+    # suivant), la maquette va à la vitesse de déplacement, puis reprend la vitesse d'impression
+    calculer(pauses=["1 spirale"])
+    resultat = app._dernier["resultat"]
+    texte = json.loads(app.exporter("gcode", json.dumps({"largeur_essai": 1.5})))["texte"]
+    lignes = mouvements(texte)
+    f_imp, f_dep = MACHINE["vitesse"] * 60, MACHINE["vitesse_deplacement"] * 60
+    assert f_dep > f_imp
+    vitesse, vitesses = f_imp, []
+    for l in lignes:
+        if " F" in l:
+            vitesse = valeur(l, "F")
+        vitesses.append(vitesse)
+    # un point du G-code par point du parcours (aucun doublon dans ce dessin)
+    assert len(lignes) == len(resultat["path"]) - 1
+    attendues = [f_dep if v else f_imp for v in resultat["vide"][1:]]
+    assert vitesses == attendues and f_dep in vitesses
+
+
 def test_rapport_affiche_dans_l_apercu():
     calculer(largeur=10)
     m = json.loads(app.maquette(1.5))

@@ -62,6 +62,11 @@ def test_quantites():
     r = {"path": [(0, 0, 0), (1000, 0, 0)]}
     q = controles.quantites(r, largeur_cordon=10, hauteur_couche=5, vitesse=50)
     assert q == {"longueur": 1000, "duree": 20, "volume": 0.1}
+    # 10 m imprimés, puis 10 m à vide (buse levée), 5 fois plus vite : le béton coule toujours au
+    # même débit, il en coule 5 fois moins sur ce trajet
+    r = {"path": [(0, 0, 0), (10000, 0, 0), (20000, 0, 0)], "vide": [True, False, True]}
+    q = controles.quantites(r, largeur_cordon=10, hauteur_couche=5, vitesse=50, vitesse_vide=250)
+    assert q == {"longueur": 20000, "duree": 240, "volume": 0.6}
 
 
 def test_liaisons_dans_un_calque_en_plusieurs_morceaux():
