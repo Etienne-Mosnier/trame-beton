@@ -38,7 +38,7 @@ import shapely
 from shapely.geometry import LineString, MultiLineString, Point, box
 from shapely.ops import nearest_points, substring
 
-from trame.moteur.deplacements import MARGE_PAUSE, trajet_de_pause
+from trame.moteur.deplacements import MARGE_PAUSE, descente_en_pente, trajet_de_pause
 from trame.moteur.reglage_debit import placer_zigzag
 
 TOL = 0.5      # mm : deux bouts plus proches que ça se touchent (courbe fermée, pas de liaison)
@@ -419,7 +419,8 @@ def tracer_pauses(morceaux, enveloppe, cadre, rayon, zigzag=None, tour_pause=0.0
         ajouté au bout de la ligne qui se termine ;
       - le trajet buse levée, qui ne pose pas de béton : {"nature": "pause", "role": "depart",
         "reglage", "pause" ou "fin", "route": [(x, y), …], "attente", "libre", "evite_suite",
-        "tour": (centre, rayon) de la tour de la pause, ou None} ;
+        "tour": (centre, rayon) de la tour de la pause, ou None, "descente": indice du point de
+        la route d'où la buse redescend en pente jusqu'à l'entrée (None à la fin)} ;
       - un prolongement imprimé pour entrer dans le calque suivant (sauf à la fin) : ajouté au
         début de sa première ligne.
     Les trajets sont calculés dans l'ordre : chacun évite aussi les prolongements déjà imprimés.
@@ -446,7 +447,8 @@ def tracer_pauses(morceaux, enveloppe, cadre, rayon, zigzag=None, tour_pause=0.0
             tours.append(tour)
         pause = {"calque": m["calque"], "couche": m["couche"], "nature": "pause", "role": role,
                  "route": points[i_sortie:i_entree + 1], "attente": t["attente"], "libre": t["libre"],
-                 "evite_suite": t["evite_suite"], "tour": tour, "points": []}
+                 "evite_suite": t["evite_suite"], "tour": tour, "points": [],
+                 "descente": None if t["descente"] is None else t["descente"] - i_sortie}
         sortie = tuple(points[1]) if t["sortie"] is not None else None
         entree = tuple(points[-2]) if t["entree"] is not None else None
         return pause, sortie, entree
@@ -495,6 +497,8 @@ def calculer_trace(calques, largeur_cordon=10.0, amp=5.0, d=None, couches=1, pau
 
     Renvoie un dictionnaire proche de celui de chemin.calculer_chemin :
         path         : tout le parcours de la buse (x, y, z), d'un seul tenant
+        vide         : vide[k] vrai si la buse arrive au point path[k] buse levée (trajet à vide :
+                       montée, trajet levé, descente en pente jusqu'à l'entrée d'un calque)
         pauses       : {"point": point d'attente, "indice": sa place dans path, "calque", "couche",
                         "libre", "tour": None ou {"centre", "rayon", "pas"} (la tour spiralée
                         construite là pendant la pause, "pas" : montée par tour)} pour chaque pause
@@ -518,7 +522,7 @@ def calculer_trace(calques, largeur_cordon=10.0, amp=5.0, d=None, couches=1, pau
     pause_entre_couches = couches > 1 and pauses[dernier]
     morceaux = enchainer(calques, largeur_cordon, pauses, pause_entre_couches, couches)
     if not morceaux:
-        return {"path": None, "pauses": [], "deplacements": [], "waves": [[] for _ in calques],
+        return {"path": None, "vide": [], "pauses": [], "deplacements": [], "waves": [[] for _ in calques],
                 "lignes": [[] for _ in calques], "liaisons": [], "jumps": [], "hits": [],
                 "controle": {"sauts": 0, "liaisons": 0, "liaisons_dans_calque": 0, "pauses": 0,
                              "pauses_bloquees": 0},
@@ -543,7 +547,7 @@ def calculer_trace(calques, largeur_cordon=10.0, amp=5.0, d=None, couches=1, pau
     # seul le béton imprimé à hauteur de cordon est posé : le trajet buse levée ne compte pas
     morceaux = poser(morceaux, amp, d, rayon=largeur_cordon / 2)
 
-    path, infos_pauses, deplacements, bouts = [], [], [], {}
+    path, vide, infos_pauses, deplacements, bouts = [], [], [], [], {}
     waves, lignes, liaisons = [[] for _ in calques], [[] for _ in calques], []
     plus_haut = 0.0
     trajet_en_cours = None      # trajet levé que l'on dessine : il finit au point suivant
@@ -553,6 +557,12 @@ def calculer_trace(calques, largeur_cordon=10.0, amp=5.0, d=None, couches=1, pau
             # buse levée au-dessus de tout le béton imprimé
             hauteur = plus_haut + levee
             leve = [(x, y, hauteur) for x, y in m["route"]]
+            d = m.get("descente")
+            if d is not None and d < len(leve) - 1:
+                # puis elle redescend en pente jusqu'à l'entrée du calque suivant, où elle arrive à
+                # hauteur de cordon (sinon : à la verticale, au-dessus de l'entrée)
+                entree = morceaux[k + 1]["points"][0]
+                leve = leve[:d] + descente_en_pente(m["route"][d:-1] + [entree[:2]], hauteur, entree[2])
             attente = min(range(len(leve)), key=lambda i: math.dist(leve[i][:2], m["attente"]))
             trajet = ([path[-1]] if path else []) + leve
             info = {"point": leve[attente], "indice": len(path) + attente, "libre": m["libre"],
@@ -564,11 +574,14 @@ def calculer_trace(calques, largeur_cordon=10.0, amp=5.0, d=None, couches=1, pau
             else:
                 bouts[m["role"]] = info
             path += leve
+            vide += [True] * len(leve)
             trajet_en_cours = trajet
             continue
         pts = m["points"]
-        if trajet_en_cours is not None:
-            trajet_en_cours.append(pts[0])     # la buse redescend au début du morceau suivant
+        apres_un_trajet = trajet_en_cours is not None
+        if apres_un_trajet:
+            if math.dist(trajet_en_cours[-1], pts[0]) > 1e-6:
+                trajet_en_cours.append(pts[0])     # la buse redescend au début du morceau suivant
             trajet_en_cours = None
         plus_haut = max(plus_haut, max(p[2] for p in pts))
         if m["nature"] == "reglage":
@@ -586,7 +599,12 @@ def calculer_trace(calques, largeur_cordon=10.0, amp=5.0, d=None, couches=1, pau
             liaisons.append({"points": pts, "calque": m["calque"], "dans_calque": dans_calque,
                              "survols": survols})
         deja_imprime.append(LineString([p[:2] for p in pts]))
-        path += pts[1:] if path and math.dist(path[-1], pts[0]) < 1e-6 else pts
+        if path and math.dist(path[-1], pts[0]) < 1e-6:
+            path += pts[1:]
+            vide += [False] * (len(pts) - 1)
+        else:
+            path += pts
+            vide += [apres_un_trajet] + [False] * (len(pts) - 1)     # descente à la verticale
 
     reglage = None
     if zigzag:
@@ -605,6 +623,7 @@ def calculer_trace(calques, largeur_cordon=10.0, amp=5.0, d=None, couches=1, pau
                                                          if zigzag else "pas de place"))
     return {
         "path": path,
+        "vide": vide,
         "pauses": infos_pauses,
         "deplacements": deplacements,
         "depart": bouts["depart"],

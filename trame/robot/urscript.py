@@ -8,8 +8,11 @@ Principes (CDC §9) :
   refusait le raccord qui suit un point où le chemin ne tourne pas (sans_points_alignes) ;
 - structure reprise du programme d'Établi (UR5e : 85 000 movep, fluide et fidèle à la courbe) :
   les mouvements sont rangés dans des blocs (fonctions bloc_1, bloc_2…) de 500 lignes au plus,
-  appelés l'un après l'autre ; les valeurs utilisées dans les blocs (palette, A, V, VA,
+  appelés l'un après l'autre ; les valeurs utilisées dans les blocs (palette, A, V, VA, VD,
   haut_tour) sont déclarées « global » pour y être lisibles ;
+- déplacements à vide (buse levée : montée, trajet, descente en pente vers le calque suivant) à
+  la vitesse VD, plus rapide que l'impression : le béton qui coule pendant ces trajets n'est pas
+  un cordon, moins il y en a, mieux c'est ;
 - approche au-dessus du premier point, descente, extrusion, impression, arrêt, dégagement, puis
   retour au zéro (au contact du coin (0, 0), comme au lancement) ;
 - pauses : le robot s'arrête au point d'attente (à côté du dessin) et attend que quelqu'un
@@ -18,7 +21,8 @@ Principes (CDC §9) :
 - tour d'une pause : pendant que le message attend « Continuer » (dans un fil à part,
   attendre_continuer), la buse construit avec le béton qui coule une tour spiralée à côté du
   dessin, jusqu'à ce que l'on appuie (ou jusqu'à sa hauteur maximale : elle attend alors
-  au-dessus). Elle repart de là levée au-dessus de la tour, puis redescend au calque suivant.
+  au-dessus). Elle repart du haut de la tour et redescend en pente jusqu'à l'entrée du calque
+  suivant, où elle arrive à hauteur de cordon (haut_tour, connue à la fin de la pause seulement).
 
 Le texte généré est en ASCII (sans accents) par prudence pour le contrôleur.
 VALIDER DANS URSIM AVANT TOUT PASSAGE SUR LE ROBOT.
@@ -201,8 +205,8 @@ def lignes_de_tour(numero, message, tour, attente, hauteur_buse, levee):
         '  global titre = "trame-beton : pause %d"' % numero,
         "  global continuer = False",
         "  fil = run attendre_continuer()",
-        "  movel(pt(%.2f, %.2f, %.2f), a=A, v=V)" % (cx + r, cy, za),
-        "  movel(pt(%.2f, %.2f, %.2f), a=A, v=VA)" % (cx + r, cy, hauteur_buse),
+        "  movel(pt(%.2f, %.2f, %.2f), a=A, v=VD)" % (cx + r, cy, za),
+        "  movel(pt(%.2f, %.2f, %.2f), a=A, v=VD)" % (cx + r, cy, hauteur_buse),
         "  angle_tour = 0.0",
         "  z_tour = %s" % nombre(hauteur_buse, 2),
         "  while (not continuer) and (z_tour < %s):" % nombre(hauteur_buse + tour["hauteur_max"], 2),
@@ -214,8 +218,8 @@ def lignes_de_tour(numero, message, tour, attente, hauteur_buse, levee):
         "  if haut_tour < %s:" % nombre(za, 2),
         "    global haut_tour = %s" % nombre(za, 2),
         "  end",
-        "  movel(pt(%s, haut_tour), a=A, v=VA)" % bord,
-        "  movel(pt(%.2f, %.2f, haut_tour), a=A, v=V)" % (cx, cy),
+        "  movel(pt(%s, haut_tour), a=A, v=VD)" % bord,
+        "  movel(pt(%.2f, %.2f, haut_tour), a=A, v=VD)" % (cx, cy),
         "  while not continuer:",
         "    sync()",
         "  end",
@@ -308,7 +312,39 @@ def en_blocs(instructions, taille=LIGNES_PAR_BLOC):
     return blocs
 
 
-def generer(path, repere, reglages, entete=(), pauses=(), tours=None):
+def au_centieme(p):
+    """Point (x, y, z) arrondi au 1/100 mm : pour reconnaître un point du parcours."""
+    return (round(p[0], 2), round(p[1], 2), round(p[2], 2))
+
+
+def vitesses_du_morceau(morceau, a_vide):
+    """Vitesse de chaque mouvement du morceau (vers morceau[1], morceau[2]…) : VD si la buse
+    arrive au point buse levée (déplacement à vide), V si elle imprime. a_vide : points (au
+    1/100 mm) où la buse arrive buse levée ; None : les montées et descentes à la verticale."""
+    vitesses = []
+    for avant, p in zip(morceau, morceau[1:]):
+        if a_vide is None:
+            vide = math.dist(avant[:2], p[:2]) < 0.01
+        else:
+            vide = au_centieme(p) in a_vide
+        vitesses.append("VD" if vide else "V")
+    return vitesses
+
+
+def hauteur_apres_tour(z, levee, bas):
+    """Hauteur d'un point de la descente qui suit une tour, dans le programme : la même pente
+    que dans l'aperçu, mais partie de haut_tour (au-dessus de la tour, connue à la fin de la
+    pause seulement) au lieu de 'levee' (la hauteur du trajet levé) ; 'bas' : l'entrée du calque
+    suivant (comme deplacements.apres_la_tour)."""
+    if levee - bas < 0.01 or z <= bas + 0.005:
+        return "%.2f" % z
+    part = (z - bas) / (levee - bas)
+    if part >= 0.9999:
+        return "haut_tour"
+    return "%.2f + (haut_tour - %.2f) * %s" % (bas, bas, nombre(part, 4))
+
+
+def generer(path, repere, reglages, entete=(), pauses=(), tours=None, vides=None):
     """Texte du programme URScript.
 
     path     : parcours de la buse, points (x, y, z) en mm dans le repère de la palette
@@ -320,10 +356,16 @@ def generer(path, repere, reglages, entete=(), pauses=(), tours=None):
     pauses   : [(indice dans path, message), …] : le robot s'arrête au point path[indice] et
                attend « Continuer » avec ce message
     tours    : {indice dans path: {"centre", "rayon", "pas", "hauteur_max"}} : à ces pauses, la buse
-               construit une tour pendant que le message attend (lignes_de_tour) ; elle repart
-               levée au-dessus de la tour (haut_tour) jusqu'à la descente vers le calque suivant
+               construit une tour pendant que le message attend (lignes_de_tour) ; elle repart du
+               haut de la tour (haut_tour) et redescend en pente jusqu'au calque suivant
+    vides    : vides[k] vrai si la buse arrive au point path[k] buse levée (enchainement : "vide") :
+               ce mouvement se fait à la vitesse des déplacements à vide (VD). Sans cette liste :
+               les montées et descentes à la verticale seulement.
     """
     tours = tours or {}
+    if tours and vides is None:
+        # sans elle, le trajet qui suit une tour ne serait pas relevé au-dessus d'elle
+        raise ValueError("Programme avec tours : il faut aussi la liste des déplacements à vide (vides).")
     outil, imp, extrusion = reglages["outil"], reglages["impression"], reglages["extrusion"]
     # le parcours coupé aux points d'attente : un morceau entre deux pauses
     coupes = sorted(i for i, _ in pauses)
@@ -346,6 +388,7 @@ def generer(path, repere, reglages, entete=(), pauses=(), tours=None):
     a = imp["acceleration"] / 1000
     v = imp["vitesse"] / 1000
     v_app = imp["vitesse_approche"] / 1000
+    v_vide = imp["vitesse_deplacement"] / 1000
     h = imp["hauteur_approche"]
     longueur = sum(math.dist(p, q) for p, q in zip(points, points[1:]))
 
@@ -374,6 +417,7 @@ def generer(path, repere, reglages, entete=(), pauses=(), tours=None):
                "  global A = %s  # acceleration (m/s2)" % nombre(a, 4),
                "  global V = %s  # vitesse d'impression (m/s)" % nombre(v, 4),
                "  global VA = %s  # vitesse d'approche et de degagement (m/s)" % nombre(v_app, 4),
+               "  global VD = %s  # vitesse des deplacements a vide, buse levee (m/s)" % nombre(v_vide, 4),
                "  # orientation de la buse dans le repere du robot (au lancement : celle donnee a la main)",
                "  global buse = p[0.0, 0.0, 0.0, %s, %s, %s]" % (nombre(rx), nombre(ry), nombre(rz)),
                "  # point de la palette en mm -> pose du robot, buse dans son orientation",
@@ -389,21 +433,31 @@ def generer(path, repere, reglages, entete=(), pauses=(), tours=None):
     def p_txt(p, dz=0.0, z=None):
         return "pt(%.2f, %.2f, %s)" % (p[0], p[1], z or "%.2f" % (p[2] + dz))
 
+    # points où la buse arrive buse levée (en mm, buse comprise, comme les points du programme)
+    a_vide = None
+    if vides is not None:
+        a_vide = {au_centieme((q[0], q[1], (q[2] if len(q) > 2 else 0.0) + imp["hauteur_buse"]))
+                  for q, v in zip(path, vides) if v}
+
     # le parcours, instruction par instruction (un mouvement, ou une pause avec sa tour)
     instructions = []
     apres_tour = False      # le morceau commence au-dessus d'une tour
     for numero, morceau in enumerate(morceaux):
         rayons = rayons_arrondi(morceau, imp["rayon_raccord"])
-        leve = apres_tour       # encore levé au-dessus de la tour (jusqu'à la descente)
-        for avant, p, r in zip(morceau, morceau[1:-1], rayons[1:-1]):
-            # montée et descente des pauses : à la vitesse d'approche
-            vitesse = "VA" if math.dist(avant[:2], p[:2]) < 0.01 else "V"
-            leve = leve and p[2] >= attentes[numero - 1] - 0.01
-            instructions.append(["  movep(%s, a=A, v=%s, r=%s)"
-                                 % (p_txt(p, z="haut_tour" if leve else None), vitesse, nombre(r / 1000, 5))])
+        vitesses = vitesses_du_morceau(morceau, a_vide)
+        # après une tour : la descente jusqu'à l'entrée du calque suivant (le premier point imprimé
+        # après elle) part du haut de la tour
+        descente = 0
+        if apres_tour:
+            while descente < len(vitesses) and vitesses[descente] == "VD":
+                descente += 1
+        bas = morceau[descente][2]
+        for k, (p, r) in enumerate(zip(morceau[1:-1], rayons[1:-1])):
+            z = hauteur_apres_tour(p[2], attentes[numero - 1], bas) if k < descente else None
+            instructions.append(["  movep(%s, a=A, v=%s, r=%s)" % (p_txt(p, z=z), vitesses[k], nombre(r / 1000, 5))])
         # un morceau d'un seul point (départ, fin) : la buse y est déjà, pas de mouvement
         if len(morceau) > 1:
-            instructions.append(["  movel(%s, a=A, v=V)" % p_txt(morceau[-1])])
+            instructions.append(["  movel(%s, a=A, v=%s)" % (p_txt(morceau[-1]), vitesses[-1])])
         apres_tour = numero < len(messages) and coupes[numero] in tours
         if apres_tour:
             instructions.append(lignes_de_tour(numero + 1, messages[numero], tours[coupes[numero]], morceau[-1],

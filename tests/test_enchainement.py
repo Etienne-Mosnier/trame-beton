@@ -154,6 +154,36 @@ def survole(trajet, imprime, rayon):
     return len(milieu) > 1 and Ligne(milieu).intersects(zone)
 
 
+def test_la_buse_redescend_en_pente_vers_le_calque_suivant():
+    # au départ, après la ligne de réglage du débit et après une pause : la buse ne redescend pas
+    # à la verticale à côté du dessin (le béton qui coule y ferait un tas), elle descend en pente
+    # depuis le point d'attente et arrive à hauteur de cordon à l'entrée du calque suivant
+    A = [[(400, 400), (800, 400)]]
+    B = [[(600, 300), (600, 500)]]
+    r = calculer_trace([A, B], largeur_cordon=10, amp=AMP, pauses=[True, False], levee=50, cadre=(0, 0, 1200, 800),
+                       reglage_debit=1000, marge=20)
+    arrivees = [(r["depart"], r["reglage_debit"]["ligne"][0]), (r["reglage_debit"], r["lignes"][0][0][0]),
+                (r["pauses"][0], r["lignes"][1][0][0])]
+    path, vide = r["path"], r["vide"]
+    for bout, entree in arrivees:
+        assert bout["libre"]
+        trajet = path[bout["indice"]:path.index(entree) + 1]
+        assert trajet[0][2] == pytest.approx(50) and trajet[-1] == entree and entree[2] == 0
+        # la buse reste en haut, puis descend sans jamais remonter ni s'arrêter
+        debut = max(i for i, p in enumerate(trajet) if p[2] == pytest.approx(50))
+        assert all(b[2] < a[2] for a, b in zip(trajet[debut:], trajet[debut + 1:]))
+        assert math.dist(trajet[-2][:2], trajet[-1][:2]) > 1
+        # en descendant, elle ne passe jamais au-dessus du béton déjà imprimé
+        cordons = [[path[k - 1][:2], path[k][:2]] for k in range(1, bout["indice"]) if not vide[k]]
+        if cordons:
+            assert Ligne([p[:2] for p in trajet[debut:]]).distance(MultiLineString(cordons)) >= 15 - 0.5
+    # vide : la buse arrive buse levée à chaque point des trajets, entrée comprise, et nulle part ailleurs
+    assert len(vide) == len(path) and vide[0]
+    leves = {tuple(p) for bout in (r["depart"], r["reglage_debit"], r["fin"]) for p in bout["trajet"][1:]}
+    leves |= {tuple(p) for dep in r["deplacements"] for p in dep[1:]}
+    assert {tuple(p) for p, v in zip(path[1:], vide[1:]) if v} == leves
+
+
 def test_pause_entre_deux_calques():
     A = [[(0, 100), (400, 100)]]
     B = [[(200, 0), (200, 300)]]

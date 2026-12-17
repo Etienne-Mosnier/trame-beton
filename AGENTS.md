@@ -59,12 +59,22 @@ dessin DXF / SVG ──> CALQUES (trame/dessin.py) : un calque = une ligne d'un 
   « couper la pompe »). Une **pause** sort la buse du dessin **sans jamais passer au-dessus du
   béton** (écart d'un cordon + 5 mm), attend « Continuer », puis revient. La buse sort d'une ligne
   et y entre par un petit prolongement imprimé (dessiné avec la ligne) ; le trajet buse levée ne
-  compte pas comme béton posé (pas de bosse au-dessus).
+  compte pas comme béton posé (pas de bosse au-dessus). Elle revient **en redescendant en pente**
+  le long du passage libre, jamais à la verticale à côté du dessin (le béton y ferait un tas au
+  début du calque), et arrive à hauteur de couche à l'entrée du calque suivant ; elle ne descend
+  qu'une fois passé le béton déjà imprimé. Même chose au départ et après la ligne de réglage du
+  débit (`debut_de_descente`, `descente_en_pente` dans `trame/moteur/deplacements.py`).
+- **Déplacements à vide** (buse levée : montées, trajets des pauses, descentes en pente) :
+  `vitesse_deplacement` (robot 250 mm/s depuis le 2026-12-17, demande de l'enseignant ; WASP
+  `[wasp]`), jamais moins vite que l'impression. Le moteur marque ces mouvements (`vide` dans le
+  résultat de `calculer_trace`) ; durée et volume en tiennent compte.
 - **Tour des pauses** : pendant une pause, le béton coule toujours ; la buse en fait une tour
   spiralée (rayon 5 cm, une hauteur de couche par tour) autour du point d'attente, à 2 cm au
   moins de tout autre béton, tant que l'on n'a pas appuyé sur « Continuer » (20 cm au plus, puis
-  elle attend au-dessus). Elle repart levée au-dessus de la tour ; les trajets suivants la
-  contournent. Sans place pour la tour, le béton fait un tas et le bilan le signale. Robot
+  elle attend au-dessus). Elle repart du haut de la tour et ne redescend en pente qu'au-delà d'elle
+  et de son espace libre (8 cm de son centre) ; les trajets suivants la contournent. Le point
+  d'attente et sa tour restent loin de tout le béton, prolongements et ligne de réglage du débit
+  compris. Sans place pour la tour, le béton fait un tas et le bilan le signale. Robot
   seulement (fil URScript qui attend « Continuer » : à valider dans URSim) ; pas de tour sur la
   maquette WASP (`M0` arrête tout). Valeurs dans `trame/moteur/deplacements.py` (`TOUR_…`).
 - **Ligne de réglage du débit** : juste après le départ, la buse imprime un zigzag qui suit le tour
@@ -89,7 +99,7 @@ dessin DXF / SVG ──> CALQUES (trame/dessin.py) : un calque = une ligne d'un 
   revient au-dessus du coin à la garde en Z et redescend au contact sur le zéro, prête pour le
   programme suivant.
 - **Garde en Z** (`hauteur_approche`, 10 cm depuis le 2026-12-04) : hauteur des trajets buse
-  levée au-dessus du béton (départ, pauses, fin, au-dessus des tours).
+  levée au-dessus du béton (départ, pauses, fin, au-dessus des tours), jusqu'à la descente en pente.
 - **Sens de la cellule** (test des axes sur le vrai robot, 2026-12-04) : +X du robot = x du dessin
   (vers la droite de la personne face au robot, le long du grand côté), +Y du robot = y du dessin
   (vers le robot) ; le robot est du côté y = 800, le zéro devant à gauche
