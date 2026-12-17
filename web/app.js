@@ -876,7 +876,8 @@ function afficherBilan(r) {
   const tours = r.pauses.filter((p) => p.tour);
   const legendeTours = tours.length
     ? `<div><span class="pastille" style="background:${COULEUR_TOUR}"></span>tour${tours.length > 1 ? "s" : ""} ` +
-      `des pauses : avec le béton qui coule, ${Math.round(tours[0].tour.helice.at(-1)[2] / 10)} cm au plus</div>` : "";
+      `des pauses : avec le béton qui coule, ${Math.round(tours[0].tour.helice.at(-1)[2] / 10)} cm au plus ` +
+      `(accélérée dans l'animation)</div>` : "";
   $("legende").innerHTML = reglage + legendeTours + r.calques.map((nom, i) => {
     const role = i === 0 ? "imprimé en premier" : i === 1 ? "passe par-dessus 1"
       : i === 2 ? "passe par-dessus 1 et 2" : `passe par-dessus 1 à ${i}`;

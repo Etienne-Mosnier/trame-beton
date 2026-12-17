@@ -419,6 +419,10 @@ def test_zero_pris_a_la_buse():
     hauteur = path[0][2] + REGLAGES["impression"]["hauteur_buse"] + garde
     approche = "  movej(pt(100.00, 100.00, %.2f), a=1.0, v=0.3)" % hauteur
     assert lignes.index("  prendre_le_zero()") < lignes.index(approche) < lignes.index("  bloc_1()")
+    # près du zéro (bras presque tendu, mains proches) la buse va lentement ; au-dessus de la
+    # palette, elle descend au point de départ à la vitesse des déplacements à vide
+    descente = lignes[lignes.index(approche) + 1]
+    assert descente == "  movel(pt(100.00, 100.00, %.2f), a=A, v=VD)" % (hauteur - garde)
     # plus d'avertissement de simulation : c'est le zéro pris à la buse qui place le dessin
     assert "Calibration de SIMULATION" not in texte
     # le point du dessin (x, y, z) est bien compté depuis le zéro, dans le sens de la cellule
@@ -436,7 +440,8 @@ def test_retour_au_zero():
     path = [(100, 100, 50), (100, 100, 0), (300, 100, 0), (300, 100, 50)]
     lignes = urscript.generer(path, repere_palette(*SIMU), REGLAGES).splitlines()
     i = lignes.index("  extrusion_off()")
-    assert lignes[i + 1] == "  movel(pt(300.00, 100.00, 105.00), a=A, v=VA)"           # dégagement
+    # dégagement : un déplacement à vide (pompe coupée), à leur vitesse
+    assert lignes[i + 1] == "  movel(pt(300.00, 100.00, 105.00), a=A, v=VD)"
     assert lignes[i + 2:i + 8] == [
         "  # retour au zero : au-dessus du coin (0, 0) a la garde en Z, puis la buse redescend au",
         "  # contact, comme au lancement : le programme suivant peut prendre le meme zero",
