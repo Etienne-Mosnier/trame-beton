@@ -243,6 +243,9 @@ def test_dans_l_apercu_le_programme_l_animation_et_les_exports():
     spirale = [p for p, s in zip(points, series) if s == -3]
     assert spirale and all(math.dist(p[:2], tour["centre"]) == pytest.approx(TOUR_RAYON, abs=0.02) for p in spirale)
     assert max(p[2] for p in spirale) == pytest.approx(TOUR_HAUTEUR_MAX)
+    # elle se construit en quelques secondes dans l'animation (sur le robot : le temps de la pause)
+    construction = sum(temps[k] - temps[k - 1] for k in range(1, len(series)) if series[k] == series[k - 1] == -3)
+    assert construction == pytest.approx(app.DUREE_TOUR_ANIMATION, rel=0.01)
     garde = app.CONFIG["impression"]["hauteur_approche"]
     dessus = [tour["centre"][0], tour["centre"][1], TOUR_HAUTEUR_MAX + garde]
     k = points.index(dessus)

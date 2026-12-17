@@ -449,6 +449,8 @@ def reglages_impression():
 
 
 ATTENTE_ANIMATION = 3.0   # s : l'animation du robot marque chaque pause par un arrêt de 3 s
+DUREE_TOUR_ANIMATION = 6.0   # s : dans l'animation, la tour d'une pause se construit en 6 s ; sur le
+                             # robot, elle monte à la vitesse d'impression tant que la pause dure
 
 
 def messages_de_pause(d):
@@ -756,20 +758,22 @@ def robot():
             courant = serie_de.get((round(p[0], 2), round(p[1], 2)), courant)
         series.append(courant)
 
-    # temps de passage (s) : approche et dégagement à la vitesse d'approche, déplacements à vide
-    # (buse levée, y compris l'arrivée en pente à l'entrée d'un calque) à leur vitesse ;
+    # temps de passage (s) : déplacements à vide (approche, dégagement, buse levée, y compris
+    # l'arrivée en pente à l'entrée d'un calque) à leur vitesse, le reste à la vitesse d'impression ;
     # l'animation s'arrête un moment à chaque point d'attente (au-dessus de la tour, s'il y en a une)
     bouts = [d["resultat"][b] for b in ("depart", "reglage_debit", "fin") if d["resultat"].get(b)]
     sans_tour = [p["point"] for p in d["resultat"].get("pauses", []) if not p.get("tour")]
     attentes = {(round(p[0], 2), round(p[1], 2), round(p[2] + hb, 2))
                 for p in sans_tour + [b["point"] for b in bouts] + attentes_tours}
     arrivees_a_vide = {(round(p[0], 2), round(p[1], 2), round(p[2] + hb, 2)) for p, v in zip(chemin, vides) if v}
+    # la tour d'une pause (série -3) : accélérée, elle se construit en DUREE_TOUR_ANIMATION
+    longueur_tour = sum(math.dist(a, b) for a, b in zip(helices[0], helices[0][1:])) if helices else 0.0
     temps = [0.0]
     for k in range(1, len(tous)):
-        if k in (1, len(tous) - 1):
-            v = imp["vitesse_approche"]
-        elif series[k] == -1 or tuple(round(c, 2) for c in tous[k]) in arrivees_a_vide:
+        if k in (1, len(tous) - 1) or series[k] == -1 or tuple(round(c, 2) for c in tous[k]) in arrivees_a_vide:
             v = imp["vitesse_deplacement"]
+        elif series[k] == -3:
+            v = longueur_tour / DUREE_TOUR_ANIMATION
         else:
             v = imp["vitesse"]
         arret = ATTENTE_ANIMATION if tuple(round(c, 2) for c in tous[k]) in attentes else 0.0
