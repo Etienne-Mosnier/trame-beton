@@ -303,13 +303,26 @@ def controler(resultat, calques, noms, reglages):
     ]
 
 
-def quantites(resultat, largeur_cordon, hauteur_couche, vitesse):
-    """Longueur de cordon (mm), durée (s) et volume de béton (litres), estimés."""
-    # extrusion continue : le béton coule tout le long du parcours, pauses comprises (hors attente)
+def quantites(resultat, largeur_cordon, hauteur_couche, vitesse, vitesse_vide=None):
+    """Longueur de cordon (mm), durée (s) et volume de béton (litres), estimés.
+    vitesse_vide : vitesse des déplacements à vide, buse levée (resultat["vide"]) ; None : la
+    vitesse d'impression."""
+    # extrusion continue : le béton coule tout le long du parcours, pauses comprises (hors attente),
+    # au débit d'un cordon imprimé à 'vitesse' ; les déplacements à vide vont plus vite
     path = resultat["path"] or []
-    longueur = sum(math.dist(a, b) for a, b in zip(path, path[1:]))
+    vide = resultat.get("vide") or [False] * len(path)
+    vitesse_vide = vitesse_vide or vitesse
+    imprime = a_vide = 0.0
+    for k in range(1, len(path)):
+        if vide[k]:
+            a_vide += math.dist(path[k - 1], path[k])
+        else:
+            imprime += math.dist(path[k - 1], path[k])
+    duree = imprime / vitesse + a_vide / vitesse_vide if vitesse > 0 else None
+    # béton pompé : le débit (cordon à la vitesse d'impression) pendant toute la durée
+    longueur_pompee = imprime + a_vide * vitesse / vitesse_vide if vitesse > 0 else imprime + a_vide
     return {
-        "longueur": round(longueur),
-        "duree": round(longueur / vitesse) if vitesse > 0 else None,
-        "volume": round(longueur * largeur_cordon * hauteur_couche / 1e6, 1),
+        "longueur": round(imprime + a_vide),
+        "duree": round(duree) if duree is not None else None,
+        "volume": round(longueur_pompee * largeur_cordon * hauteur_couche / 1e6, 1),
     }

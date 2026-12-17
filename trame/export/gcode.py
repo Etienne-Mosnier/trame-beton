@@ -48,7 +48,7 @@ def essai_maximal(path, machine, largeur, palette):
     return largeur * rayon_utile(machine) / loin if loin > 0 else largeur
 
 
-def generer(path, machine, largeur, hauteur, largeur_essai, palette, entete=(), arrets=()):
+def generer(path, machine, largeur, hauteur, largeur_essai, palette, entete=(), arrets=(), vides=None):
     """Texte G-code de la maquette.
 
     path     : parcours de la buse en vraie grandeur, points (x, y, z) en mm (repère de la palette) ;
@@ -59,6 +59,8 @@ def generer(path, machine, largeur, hauteur, largeur_essai, palette, entete=(), 
     palette  : (longueur, largeur) de la palette en vraie grandeur
     arrets   : [(indice dans path, message court pour l'écran, explication), …] : la machine
                s'arrête au point path[indice] et attend un clic (départ, pauses, fin)
+    vides    : vides[k] vrai si la buse arrive au point path[k] buse levée (trajets des pauses,
+               descente en pente vers le calque suivant) : à la vitesse de déplacement
     """
     reduits, k, hb = reduire(path, machine, largeur, hauteur, largeur_essai, palette)
     largeur_m, hauteur_m = largeur * k, hauteur * k            # cordon d'essai
@@ -72,10 +74,12 @@ def generer(path, machine, largeur, hauteur, largeur_essai, palette, entete=(), 
 
     # points sans doublons ; un arrêt sur un point retiré passe au point gardé juste avant
     arret_de = {i: (court, long) for i, court, long in arrets}
-    points, arrets_garde = [], {}
+    vides = vides or [False] * len(reduits)
+    points, a_vide, arrets_garde = [], [], {}
     for i, q in enumerate(reduits):
         if not points or math.dist(points[-1], q) >= 0.02:
             points.append(q)
+            a_vide.append(vides[i])
         if i in arret_de:
             arrets_garde[len(points) - 1] = arret_de[i]
     if len(points) < 2:
@@ -111,8 +115,12 @@ def generer(path, machine, largeur, hauteur, largeur_essai, palette, entete=(), 
     if 0 in arrets_garde:
         lignes += arreter(0)
     lignes.append("G1 F%d ; vitesse d'impression" % f_imp)
+    vitesse = f_imp
     for numero, (x, y, z) in enumerate(points[1:], 1):
-        lignes.append("G1 X%.2f Y%.2f Z%.2f" % (x, y, z))
+        # déplacements à vide (buse levée) à la vitesse de déplacement
+        f = f_dep if a_vide[numero] else f_imp
+        lignes.append("G1 X%.2f Y%.2f Z%.2f" % (x, y, z) + (" F%d" % f if f != vitesse else ""))
+        vitesse = f
         if numero in arrets_garde:
             lignes += arreter(numero)
     lignes += ["G0 Z%.2f F%d ; degagement" % (points[-1][2] + h, f_dep),

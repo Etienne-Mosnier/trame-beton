@@ -11,8 +11,10 @@ toute la pause (sauf si quelqu'un coupe la pompe à la main). Donc :
    pause, la buse en fait une tour spiralée (un cercle qui monte d'une couche à chaque tour),
    jusqu'à ce que l'on appuie sur « Continuer » : le point d'attente est le centre de la tour,
    avec la place pour elle, à l'écart du béton imprimé, des lignes à venir et des autres tours ;
-4. elle revient de la même façon, redescend juste avant le début du calque suivant et y entre
-   à hauteur de cordon.
+4. elle revient de la même façon en redescendant en pente (descente_en_pente) : du point
+   d'attente (du haut de la tour, au-delà d'elle) jusqu'à l'entrée du calque suivant, où elle
+   arrive à hauteur de cordon. Pas de descente à la verticale à côté du dessin : le béton qui coule
+   y ferait un tas, au début du calque.
 
 « Au-dessus du béton » : à moins de 'rayon' mm (vu de dessus) de l'axe d'un cordon.
 Le chemin le plus simple est essayé d'abord (ligne droite) ; sinon on cherche un passage sur
@@ -194,6 +196,66 @@ def direction(a, b):
     return ((b[0] - a[0]) / n, (b[1] - a[1]) / n) if n > 0 else (1.0, 0.0)
 
 
+def autour_du_beton(enveloppe, polylignes):
+    """Le dessin vu de dessus (son enveloppe) et tout ce qui en dépasse : prolongements de sortie
+    et d'entrée, ligne de réglage du débit et ses prolongements. Le point d'attente (et sa tour)
+    reste loin de tout cela."""
+    morceaux = [LineString([p[:2] for p in poly]) for poly in polylignes if len(poly) >= 2]
+    if not morceaux:
+        return enveloppe
+    return unary_union([enveloppe, MultiLineString(morceaux).buffer(1.0, quad_segs=4)])
+
+
+def debut_de_descente(points, i_attente, zone, degagement=0.0):
+    """Où la buse peut commencer à redescendre vers le calque suivant, sur le trajet 'points' (vu
+    de dessus : …, point d'attente, …, entrée du calque, début du calque) : après le point
+    d'attente, à 'degagement' mm de lui au moins le long du trajet (au-delà de la tour), et après
+    le dernier passage au-dessus du béton déjà imprimé (zone). Un point est ajouté au trajet là
+    où la descente commence, s'il le faut. Renvoie (points, indice du début de la descente) ;
+    l'indice de l'entrée (avant-dernier point) : pas de place pour une pente."""
+    points = list(points)
+    i, entree = i_attente, len(points) - 2
+    reste = degagement
+    while reste > 0 and i < entree:
+        longueur = math.dist(points[i], points[i + 1])
+        if longueur > reste:
+            t = reste / longueur
+            a, b = points[i], points[i + 1]
+            points.insert(i + 1, (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])))
+            entree += 1
+        reste -= longueur
+        i += 1
+    for k in range(i + 1, entree + 1):
+        if not libre(zone, points[k - 1], points[k]):
+            i = k
+    return points, i
+
+
+def descente_en_pente(points, haut, bas):
+    """Points (x, y, z) d'une descente en pente régulière le long des points (x, y) : de la
+    hauteur 'haut' au premier point à la hauteur 'bas' au dernier (l'entrée du calque suivant).
+    La buse ne s'arrête pas pour descendre : le béton qui coule tombe le long du trajet, pas en
+    tas au même endroit."""
+    longueurs = [0.0]
+    for a, b in zip(points, points[1:]):
+        longueurs.append(longueurs[-1] + math.dist(a[:2], b[:2]))
+    total = longueurs[-1]
+    if total <= 0:
+        return [(points[-1][0], points[-1][1], bas)]
+    return [(p[0], p[1], haut + (bas - haut) * l / total) for p, l in zip(points, longueurs)]
+
+
+def apres_la_tour(points, haut):
+    """La descente qui suit une tour : les points (x, y, z) du trajet, du point d'attente (à la
+    hauteur du trajet levé) à l'entrée du calque suivant, relevés pour partir de 'haut' (au-dessus
+    de la tour) : la même descente en pente, plus haute au départ. Comme le programme du robot
+    (haut_tour), qui ne connaît la hauteur de la tour qu'à la fin de la pause."""
+    levee, bas = points[0][2], points[-1][2]
+    if levee - bas < 0.01:
+        return list(points)
+    return [(x, y, bas + (haut - bas) * (z - bas) / (levee - bas)) for x, y, z in points]
+
+
 def trajet_de_pause(fin, avant_fin, debut, apres_debut, imprime, futur, enveloppe, cadre, rayon, pas=5.0,
                     tours=(), tour=0.0):
     """Trajet d'une pause, vu de dessus : [fin, sortie, …, attente, …, entrée, début].
@@ -205,14 +267,18 @@ def trajet_de_pause(fin, avant_fin, debut, apres_debut, imprime, futur, envelopp
     cadre              : là où la buse peut aller (polygone : palette dans la portée du robot)
     tours              : tours déjà construites [(centre, rayon), …], que le trajet contourne
     tour               : rayon de la tour à construire pendant cette attente (0 : pas de tour)
-    Renvoie {"points", "sortie", "entree", "attente", "libre", "evite_suite", "tour"} : entre 'fin' et
-    'sortie', et entre 'entree' et 'debut', la buse est à hauteur de cordon ; entre les deux, elle
-    est levée. Au départ du dessin, le trajet commence au point d'attente ; à la fin, il s'y arrête.
-    'libre' est faux s'il a fallu passer au-dessus du béton déjà imprimé ; 'evite_suite' est faux
-    s'il a fallu passer au-dessus de lignes à imprimer ensuite (le béton qui coule y tombe).
-    'tour' est vrai si la tour tient autour du point d'attente (sinon : pas de tour, un tas).
+    Renvoie {"points", "sortie", "entree", "attente", "libre", "evite_suite", "tour", "descente"} :
+    entre 'fin' et 'sortie', et entre 'entree' et 'debut', la buse est à hauteur de cordon ; entre
+    les deux, elle est levée. Au départ du dessin, le trajet commence au point d'attente ; à la fin,
+    il s'y arrête. 'libre' est faux s'il a fallu passer au-dessus du béton déjà imprimé ;
+    'evite_suite' est faux s'il a fallu passer au-dessus de lignes à imprimer ensuite (le béton qui
+    coule y tombe). 'tour' est vrai si la tour tient autour du point d'attente (sinon : pas de
+    tour, un tas). 'descente' : indice du point de 'points' d'où la buse redescend en pente
+    jusqu'à l'entrée (debut_de_descente) ; None à la fin du dessin.
     """
     essai = None
+    # le point d'attente reste loin de tout le béton, même de ce qui dépasse du dessin
+    beton = autour_du_beton(enveloppe, list(imprime) + list(futur))
     for lignes in (list(imprime) + list(futur), list(imprime)):
         evite_suite = len(lignes) == len(imprime) + len(futur)
         zone = obstacles(lignes, rayon, cadre, tours)
@@ -230,12 +296,10 @@ def trajet_de_pause(fin, avant_fin, debut, apres_debut, imprime, futur, envelopp
             entree = degager(debut, direction(apres_debut, debut), zone, marge)
             ok = ok and entree is not None
             entree = entree or tuple(debut[:2])
-        # les petits prolongements imprimés pour sortir et entrer : la tour reste aussi à l'écart d'eux
+        # les petits prolongements imprimés pour sortir et entrer : l'attente reste aussi à l'écart d'eux
         prolongements = [[tuple(fin[:2]), sortie]] if fin is not None else []
         prolongements += [[entree, tuple(debut[:2])]] if debut is not None else []
-        autour = enveloppe
-        if tour:
-            autour = unary_union([enveloppe] + [LineString(s).buffer(1.0) for s in prolongements])
+        autour = unary_union([beton] + [LineString(s).buffer(1.0) for s in prolongements])
         attente = point_d_attente(sortie or entree, autour, cadre, zone, rayon, tours, tour)
         ok = ok and attente is not None
         attente = attente or sortie or entree
@@ -245,12 +309,13 @@ def trajet_de_pause(fin, avant_fin, debut, apres_debut, imprime, futur, envelopp
             points += [tuple(fin[:2])] + (aller or [sortie, attente])
         else:
             points.append(attente)
+        i_attente = len(points) - 1
         if debut is not None:
             retour = chemin_libre(attente, entree, zone, cadre.bounds, pas)
             ok = ok and retour is not None
             points += (retour or [attente, entree])[1:] + [tuple(debut[:2])]
         essai = {"points": points, "sortie": sortie, "entree": entree, "attente": attente, "libre": ok,
-                 "evite_suite": ok and evite_suite, "tour": False}
+                 "evite_suite": ok and evite_suite, "tour": False, "descente": None}
         if ok:
             break
     if tour and essai["attente"] is not None:
@@ -259,4 +324,12 @@ def trajet_de_pause(fin, avant_fin, debut, apres_debut, imprime, futur, envelopp
         centre = Point(essai["attente"])
         essai["tour"] = cadre.contains(centre.buffer(tour + rayon / 2)) and \
             not tout.intersects(centre.buffer(tour + ECART_TOUR))
+    if debut is not None:
+        # la descente en pente vers le calque suivant : au-delà de la tour (la buse en part du
+        # haut), et jamais au-dessus du béton déjà imprimé (s'il a fallu y passer : après)
+        construites = list(tours) + ([(essai["attente"], tour)] if essai["tour"] else [])
+        sortie_imprimee = [[tuple(fin[:2]), essai["sortie"]]] if fin is not None else []
+        dessous = obstacles(list(imprime) + sortie_imprimee, rayon, None, construites)
+        degagement = tour + rayon + ECART_TOUR if essai["tour"] else 0.0
+        essai["points"], essai["descente"] = debut_de_descente(essai["points"], i_attente, dessous, degagement)
     return essai

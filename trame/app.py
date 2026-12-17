@@ -32,7 +32,7 @@ import numpy as np
 from trame.robot import alertes, cinematique, urscript
 from trame.robot.calibration import repere_palette, vers_robot
 from trame.moteur import reglage_debit
-from trame.moteur.deplacements import TOUR_HAUTEUR_MAX, TOUR_RAYON, tour_complete
+from trame.moteur.deplacements import TOUR_HAUTEUR_MAX, TOUR_RAYON, apres_la_tour, tour_complete
 from trame.moteur.enchainement import calculer_trace
 from trame.parametres import Parametre, valeurs
 
@@ -203,7 +203,7 @@ def calculer(reglages_json, texte, nom=None):
             "reglage_debit": reglage_debit.LONGUEUR,
             "tour_pause": TOUR_HAUTEUR_MAX,
         })
-        q = quantites(r, largeur, moteur["amp"], vitesse)
+        q = quantites(r, largeur, moteur["amp"], vitesse, max(vitesse, CONFIG["impression"]["vitesse_deplacement"]))
         # fichiers exportés : trame_<nom du dessin>.dxf (plusieurs fichiers : leurs noms à la suite)
         nom_export = re.sub(r"[^\w\-+ ]+", "_", "+".join(nom_court(n) for n in dessin["fichiers"]))[:60]
         _dernier.clear()
@@ -220,7 +220,9 @@ def calculer(reglages_json, texte, nom=None):
             "dimensions": place["dimensions"],
             "waves": [[arrondir(v) for v in serie] for serie in r["waves"]],
             "path": arrondir(r["path"] or []),
-            "deplacements": [arrondir(dep) for dep in r["deplacements"]],
+            # après une tour, la buse repart du haut de la tour (la plus haute : la pause dure)
+            "deplacements": [arrondir(trajet_apres_tour(dep, p["point"], CONFIG["impression"]["hauteur_approche"])
+                                      if p["tour"] else dep) for dep, p in zip(r["deplacements"], r["pauses"])],
             # chaque pause : son point d'attente et sa tour (la plus haute, celle d'une pause qui dure)
             "pauses": [{"point": [round(v, 1) for v in p["point"]], "calque": noms[p["calque"]],
                         "couche": p["couche"], "libre": p["libre"],
@@ -438,6 +440,8 @@ def reglages_impression():
     """Réglages d'impression, avec la hauteur de buse provisoire si elle n'est pas fixée."""
     imp = dict(CONFIG["impression"])
     imp["vitesse"] = _dernier.get("vitesse", imp["vitesse"])     # vitesse choisie dans l'aperçu
+    # les déplacements à vide ne vont jamais moins vite que l'impression
+    imp["vitesse_deplacement"] = max(imp["vitesse_deplacement"], imp["vitesse"])
     if not imp["hauteur_buse"]:
         # la hauteur de couche choisie dans l'aperçu (dernier calcul), sinon celle de la config
         imp["hauteur_buse"] = _dernier.get("amp", BETON["hauteur_couche"])
@@ -490,14 +494,24 @@ def tours_de_pause(d):
             for p in d["resultat"].get("pauses", []) if p.get("tour")}
 
 
-def chemin_avec_tours(path, tours, levee):
+def trajet_apres_tour(trajet, attente, levee):
+    """Trajet buse levée d'une pause avec tour, pour l'aperçu : la buse monte au-dessus de la
+    tour (la plus haute : la pause dure) au point d'attente, puis repart de là et redescend en
+    pente jusqu'à l'entrée du calque suivant."""
+    i = min(range(len(trajet)), key=lambda k: math.dist(trajet[k][:2], attente[:2]))
+    haut = max(trajet[i][2], TOUR_HAUTEUR_MAX + levee)
+    return list(trajet[:i + 1]) + apres_la_tour(trajet[i:], haut)
+
+
+def chemin_avec_tours(path, tours, levee, vides):
     """Le parcours avec la tour de chaque pause, la plus haute (la pause dure) : comme le robot,
     la buse va au bord de la tour, descend sur la palette, monte en spirale, remonte de 'levee'
-    au-dessus, va au-dessus du centre, puis repart levée au-dessus de la tour jusqu'à la
-    descente vers le calque suivant.
-    Renvoie (chemin, helices, leves, attentes) : les points de la spirale, ceux des trajets buse
-    levée ajoutés ou remontés, et le point où la buse attend « Continuer » (au-dessus de chaque tour)."""
-    chemin, helices, leves, attentes = list(path), [], [], []
+    au-dessus, va au-dessus du centre, puis repart de là et redescend en pente jusqu'à l'entrée
+    du calque suivant (vides[k] : la buse arrive au point path[k] buse levée).
+    Renvoie (chemin, vides du chemin, helices, leves, attentes) : les points de la spirale, ceux
+    des trajets buse levée ajoutés ou relevés, et le point où la buse attend « Continuer »
+    (au-dessus de chaque tour)."""
+    chemin, vides_chemin, helices, leves, attentes = list(path), list(vides), [], [], []
     for indice in sorted(tours, reverse=True):      # de la fin au début : les indices restent bons
         t = tours[indice]
         za = path[indice][2]
@@ -505,17 +519,19 @@ def chemin_avec_tours(path, tours, levee):
         haut = max(za, helice[-1][2] + levee)
         bord = (helice[0][0], helice[0][1], za)
         dessus = [(helice[-1][0], helice[-1][1], haut), (t["centre"][0], t["centre"][1], haut)]
-        # la suite reste levée au-dessus de la tour jusqu'à la descente
-        k = indice + 1
-        while k < len(chemin) and chemin[k][2] >= za - 0.01:
-            chemin[k] = (chemin[k][0], chemin[k][1], max(chemin[k][2], haut))
-            leves.append(chemin[k])
-            k += 1
+        # la descente qui suit part du haut de la tour, jusqu'à l'entrée du calque suivant
+        fin = indice
+        while fin + 1 < len(path) and vides[fin + 1]:
+            fin += 1
+        descente = apres_la_tour(path[indice:fin + 1], haut)[1:]
+        chemin[indice + 1:fin + 1] = descente
+        leves += descente[:-1]          # l'entrée du calque : le cordon y commence
         chemin[indice + 1:indice + 1] = [bord] + helice + dessus
+        vides_chemin[indice + 1:indice + 1] = [True, True] + [False] * (len(helice) - 1) + [True, True]
         helices.append(helice)
         leves += [bord] + dessus
         attentes.append(dessus[-1])
-    return chemin, helices, leves, attentes
+    return chemin, vides_chemin, helices, leves, attentes
 
 
 def programme_robot(d):
@@ -541,7 +557,7 @@ def programme_robot(d):
         entete.append("Extrusion desactivee : la buse suit le chemin sans pomper")
     reglages = {"outil": CONFIG["outil"], "impression": imp, "extrusion": CONFIG["extrusion"]}
     return urscript.generer(d["resultat"]["path"] or [], repere, reglages, entete,
-                            pauses=messages_de_pause(d), tours=tours_de_pause(d))
+                            pauses=messages_de_pause(d), tours=tours_de_pause(d), vides=d["resultat"]["vide"])
 
 
 def arrets_maquette(d):
@@ -629,7 +645,7 @@ def exporter(format_fichier, options_json="{}"):
         essai = float(options.get("largeur_essai", CONFIG["wasp"]["largeur_cordon_essai"]))
         try:
             texte = gcode.generer(d["resultat"]["path"] or [], CONFIG["wasp"], d["largeur"], d["amp"],
-                                  essai, d["palette"], entete, arrets_maquette(d))
+                                  essai, d["palette"], entete, arrets_maquette(d), d["resultat"]["vide"])
         except ValueError as e:
             return json.dumps({"erreur": str(e)})
     elif format_fichier == "dxf":
@@ -679,7 +695,8 @@ def robot():
     outil = CONFIG["outil"]
     hb, h = imp["hauteur_buse"], imp["hauteur_approche"]
     # les tours des pauses, à leur plus grande hauteur
-    chemin, helices, leves_tours, attentes_tours = chemin_avec_tours(d["resultat"]["path"] or [], tours_de_pause(d), h)
+    chemin, vides, helices, leves_tours, attentes_tours = chemin_avec_tours(
+        d["resultat"]["path"] or [], tours_de_pause(d), h, d["resultat"]["vide"])
     points = urscript.preparer_points(chemin, hb, imp["longueur_max_segment"])
     if len(points) < 2:
         return json.dumps({"erreur": "Rien à imprimer."})
@@ -705,19 +722,6 @@ def robot():
     vers_palette[:3, 3] = -Rp @ np.array(repere["origine"])
     liste_alertes = alertes.analyser(angles, hors_portee, tous, tcp, vers_palette,
                                      (CONFIG["palette"]["longueur"], CONFIG["palette"]["largeur"]))
-
-    # temps de passage (s) : approche, dégagement et montées des pauses à la vitesse d'approche ;
-    # l'animation s'arrête un moment à chaque point d'attente (au-dessus de la tour, s'il y en a une)
-    bouts = [d["resultat"][b] for b in ("depart", "reglage_debit", "fin") if d["resultat"].get(b)]
-    sans_tour = [p["point"] for p in d["resultat"].get("pauses", []) if not p.get("tour")]
-    attentes = {(round(p[0], 2), round(p[1], 2), round(p[2] + hb, 2))
-                for p in sans_tour + [b["point"] for b in bouts] + attentes_tours}
-    temps = [0.0]
-    for k in range(1, len(tous)):
-        vertical = math.dist(tous[k - 1][:2], tous[k][:2]) < 0.01
-        v = imp["vitesse_approche"] if k in (1, len(tous) - 1) or vertical else imp["vitesse"]
-        arret = ATTENTE_ANIMATION if tuple(round(c, 2) for c in tous[k]) in attentes else 0.0
-        temps.append(temps[-1] + math.dist(tous[k - 1], tous[k]) / v + arret)
 
     # série de chaque point (pour déposer le cordon avec la bonne couleur) ; ligne de réglage
     # du débit : série -2 ; tours des pauses : série -3
@@ -751,6 +755,25 @@ def robot():
         else:
             courant = serie_de.get((round(p[0], 2), round(p[1], 2)), courant)
         series.append(courant)
+
+    # temps de passage (s) : approche et dégagement à la vitesse d'approche, déplacements à vide
+    # (buse levée, y compris l'arrivée en pente à l'entrée d'un calque) à leur vitesse ;
+    # l'animation s'arrête un moment à chaque point d'attente (au-dessus de la tour, s'il y en a une)
+    bouts = [d["resultat"][b] for b in ("depart", "reglage_debit", "fin") if d["resultat"].get(b)]
+    sans_tour = [p["point"] for p in d["resultat"].get("pauses", []) if not p.get("tour")]
+    attentes = {(round(p[0], 2), round(p[1], 2), round(p[2] + hb, 2))
+                for p in sans_tour + [b["point"] for b in bouts] + attentes_tours}
+    arrivees_a_vide = {(round(p[0], 2), round(p[1], 2), round(p[2] + hb, 2)) for p, v in zip(chemin, vides) if v}
+    temps = [0.0]
+    for k in range(1, len(tous)):
+        if k in (1, len(tous) - 1):
+            v = imp["vitesse_approche"]
+        elif series[k] == -1 or tuple(round(c, 2) for c in tous[k]) in arrivees_a_vide:
+            v = imp["vitesse_deplacement"]
+        else:
+            v = imp["vitesse"]
+        arret = ATTENTE_ANIMATION if tuple(round(c, 2) for c in tous[k]) in attentes else 0.0
+        temps.append(temps[-1] + math.dist(tous[k - 1], tous[k]) / v + arret)
 
     # virages où la buse doit ralentir (le cordon y serait plus épais)
     liste_alertes.append(alertes.ralentissements(tous, [s != -1 for s in series], imp["vitesse"],
